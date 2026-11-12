@@ -277,20 +277,24 @@ def _http(client_id: str, key: str) -> Get:
     return get
 
 
-def _token() -> str:
+def storage_token() -> str:
     """A Blob Storage token of the job's user-assigned identity (its client id in AZURE_CLIENT_ID),
-    from the identity endpoint Container Apps gives the container."""
-    query = urllib.parse.urlencode(
-        {
-            "resource": "https://storage.azure.com/",
-            "api-version": "2019-08-01",
-            "client_id": os.environ["AZURE_CLIENT_ID"],
-        }
-    )
-    headers = {"X-IDENTITY-HEADER": os.environ["IDENTITY_HEADER"]}
-    req = urllib.request.Request(f"{os.environ['IDENTITY_ENDPOINT']}?{query}", headers=headers)
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        return json.load(r)["access_token"]
+    from the identity endpoint Container Apps gives the container. Exits with one line when the
+    identity cannot be reached."""
+    try:
+        query = urllib.parse.urlencode(
+            {
+                "resource": "https://storage.azure.com/",
+                "api-version": "2019-08-01",
+                "client_id": os.environ["AZURE_CLIENT_ID"],
+            }
+        )
+        headers = {"X-IDENTITY-HEADER": os.environ["IDENTITY_HEADER"]}
+        req = urllib.request.Request(f"{os.environ['IDENTITY_ENDPOINT']}?{query}", headers=headers)
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return json.load(r)["access_token"]
+    except (OSError, http.client.HTTPException, KeyError, ValueError) as e:
+        sys.exit(f"token failed: {e!r}")
 
 
 def _blob(method: str, url: str, token: str, body: bytes | None = None) -> bytes:
@@ -303,21 +307,42 @@ def _blob(method: str, url: str, token: str, body: bytes | None = None) -> bytes
         return r.read()
 
 
-def _pull(base: str, data_dir: Path, names: list[str]) -> None:
-    """Download each blob by its public URL into `data_dir` under its name; a 404 means none."""
+def pull(base: str, data_dir: Path, names: list[str]) -> None:
+    """Download each blob by its public URL into `data_dir` under its name; a 404 means none.
+    The body goes to the file in chunks (a replay table is hundreds of MB); a download that fails
+    leaves no file and exits with one line."""
     for name in names:
+        path = data_dir / name
         try:
             with urllib.request.urlopen(base + name, timeout=TIMEOUT) as r:
-                body = r.read()
+                path.parent.mkdir(parents=True, exist_ok=True)  # not for a 404: no empty folder
+                with path.open("wb") as f:
+                    shutil.copyfileobj(r, f)
         except urllib.error.HTTPError as e:
+            path.unlink(missing_ok=True)
             if e.code == 404:
                 continue
             sys.exit(f"download failed: {name}: HTTP {e.code}")
         except (OSError, http.client.HTTPException) as e:
+            path.unlink(missing_ok=True)
             sys.exit(f"download failed: {name}: {e}")
-        path = data_dir / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(body)
+
+
+def push(base: str, data_dir: Path, names: list[str], token: str) -> None:
+    """PUT each file of `data_dir` to the container at `base` under its name, in the order given.
+    A failed call repeats the whole push once (the PUTs are idempotent); a second failure exits
+    with one line."""
+    failure = ""
+    for _ in range(2):
+        try:
+            for name in names:
+                _blob("PUT", base + name, token, (data_dir / name).read_bytes())
+            return
+        except urllib.error.HTTPError as e:
+            failure = f"blob sync failed: {e.url.removeprefix(base)}: HTTP {e.code}"
+        except (OSError, http.client.HTTPException) as e:  # timeout, connection lost
+            failure = f"blob sync failed: {e}"
+    sys.exit(failure)
 
 
 def _stamps(data_dir: Path) -> dict[str, int]:
@@ -338,13 +363,10 @@ def sync(base: str, data_dir: Path, collect: Callable[[], str], now: Callable[[]
     shortcut: the whole state is pulled and pushed on every run (a few MB), and the listing reads
     one page (5,000 names, the job keeps about ten); fine at 131 stations, append per run if it
     grows."""
-    try:  # first, so a broken identity fails before three minutes of requests
-        token = _token()
-    except (OSError, http.client.HTTPException, KeyError, ValueError) as e:
-        sys.exit(f"token failed: {e!r}")
+    token = storage_token()  # first, so a broken identity fails before three minutes of requests
     day = local_time(now()).date()
     state = [f"live/{d}/{n}" for d in (day - timedelta(days=1), day) for n in STATE]
-    _pull(base, data_dir, ["large.parquet", "live_tage.parquet", *state])
+    pull(base, data_dir, ["large.parquet", "live_tage.parquet", *state])
     before = _stamps(data_dir)
     summary = collect()
     after = _stamps(data_dir)
@@ -353,9 +375,8 @@ def sync(base: str, data_dir: Path, collect: Callable[[], str], now: Callable[[]
         (n for n, t in after.items() if before.get(n) != t), key=lambda n: ("/" in n, n)
     )
     container = base.rstrip("/")
+    push(base, data_dir, changed, token)
     try:
-        for name in changed:
-            _blob("PUT", base + name, token, (data_dir / name).read_bytes())
         listing = _blob("GET", f"{container}?restype=container&comp=list&prefix=live/", token)
         names = [e.text or "" for e in ET.fromstring(listing).iter("Name")]
         gone = [n for n in names if n not in after]

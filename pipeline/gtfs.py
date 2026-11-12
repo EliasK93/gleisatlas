@@ -3,11 +3,14 @@
 dates), `plan_halte.parquet` (their stops as our EVAs with planned minutes) and `gruppen.parquet`
 (the station group of every EVA)."""
 
+import os
 import shutil
+import sys
+import tempfile
 import urllib.request
 import zipfile
 from collections.abc import Callable, Mapping
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -17,7 +20,7 @@ from core.categories import FERN, category_expr, is_excluded_expr
 from core.periods import local_time
 from core.replay import match_legs
 from core.stopmap import map_stops, station_groups
-from pipeline.live import write_atomic
+from pipeline.live import pull, push, storage_token, write_atomic
 
 FEEDS = {
     "fv": "https://download.gtfs.de/germany/fv_free/latest.zip",
@@ -302,7 +305,8 @@ def build(
 
 def matched_share(plan: Plan, replay: Path) -> Match | None:
     """The share of the plan's trips running on the first day of the feed that the replay table
-    holds on the same weekday a week earlier, by the leg rule of `core.replay.match_legs` with
+    holds on the same weekday a week earlier (or the newest such day, when the table is older),
+    by the leg rule of `core.replay.match_legs` with
     the plan's group table. A trip's leg is its first mapped stop's `ab` to its last mapped
     stop's `an`. None without trips or without the replay table."""
     trips, gruppen = plan.trips, plan.gruppen
@@ -323,9 +327,15 @@ def matched_share(plan: Plan, replay: Path) -> Match | None:
     )
     groups = pl.concat([legs["ab_eva"], legs["an_eva"]]).unique().implode()
     evas = gruppen.filter(pl.col("gruppe").is_in(groups))["eva"].to_list()
+    # On Azure the replay table is an upload that ages: compare with its newest day of the first
+    # day's weekday, at most a week back, so an old table still checks the feed's shape.
+    last: date | None = pl.scan_parquet(replay).select(pl.col("day").max()).collect().item()
+    reference = first - timedelta(days=7)
+    if last:
+        reference = min(reference, last - timedelta(days=(last.weekday() - first.weekday()) % 7))
     rows = (
         pl.scan_parquet(replay)
-        .filter((pl.col("day") == first - timedelta(days=7)) & pl.col("eva").is_in(evas))
+        .filter((pl.col("day") == reference) & pl.col("eva").is_in(evas))
         .select("eva", "day", "trip", "ab_plan", "an_plan")
         .collect()
     )
@@ -372,3 +382,58 @@ def update_gtfs(
         for name, share, minimum in failed
         if share < minimum
     ]
+
+
+def blob_job(
+    base: str, work: Path, fetch: Callable[[Path], dict[str, Path]], now: datetime
+) -> list[str]:
+    """The step as the daily Azure job runs it: `work` starts empty, the stations and the replay
+    table come from the blob container at `base` (DATA_URL), `update_gtfs` builds the plan tables
+    there, and the three of them go back only when no share is below its threshold. Returns the
+    `GTFS check FAILED` lines; exits 1 when nothing was built (a failed download or feed) and
+    with one line when an input is missing from the container, since the matched share would
+    otherwise go unchecked.
+    shortcut: the three files are pushed one after the other, so a request in between sees new
+    trips with old stops (the `fahrt` ids are renumbered daily). `push` retries the whole push
+    once; when that fails too, the mismatch stays until the next successful run. Write one blob
+    with the three tables if it ever bites."""
+    token = storage_token()  # first, so a broken identity fails before the download
+    inputs = ["stations.parquet", REPLAY]
+    pull(base, work, inputs)
+    for name in inputs:
+        if not (work / name).exists():
+            sys.exit(f"{name} is not in the container: run `scripts/azure.py data` first")
+    failed = update_gtfs(work, fetch, now)
+    tables = [FAHRTEN, HALTE, GRUPPEN]
+    if not failed:
+        if not all((work / name).exists() for name in tables):
+            print("gtfs: no plan tables built, nothing pushed")
+            sys.exit(1)
+        push(base, work, tables, token)
+    return failed
+
+
+def main(
+    argv: list[str],
+    fetch: Callable[[Path], dict[str, Path]] = download,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> None:
+    """`python -m pipeline.gtfs`. With DATA_URL set (the Azure job) the tables go through the
+    blob container (`blob_job`), else the step runs on `data/` like `pipeline.update` runs it.
+    A share below its threshold exits with 1."""
+    if argv:
+        sys.exit("usage: python -m pipeline.gtfs")
+    base = os.environ.get("DATA_URL")
+    if base:
+        with tempfile.TemporaryDirectory() as work:
+            failed = blob_job(base, Path(work), fetch, now())
+    else:
+        failed = update_gtfs(Path("data"), fetch, now())
+    for line in failed:
+        print(line)
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

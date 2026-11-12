@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import subprocess
@@ -842,6 +843,30 @@ def test_a_failed_pull_stops_the_job_before_the_run(tmp_path, data_dir, server, 
         job(tmp_path, store, server, AT_14_37)
     assert server.calls == []
     assert blobs.writes == []
+
+
+def test_a_body_cut_off_half_way_leaves_no_file_and_exits_with_the_download_line(
+    tmp_path, monkeypatch
+):
+    class Cut:
+        sent = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def read(self, _: int = -1) -> bytes:
+            if not self.sent:
+                self.sent = True
+                return b"half"
+            raise http.client.IncompleteRead(b"half")
+
+    monkeypatch.setattr(live.urllib.request, "urlopen", lambda *_, **__: Cut())
+    with pytest.raises(SystemExit, match="^download failed: replay.parquet: "):
+        live.pull("http://example.invalid/data/", tmp_path, ["replay.parquet"])
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_an_unreachable_identity_endpoint_ends_the_job_with_one_line(

@@ -1,4 +1,9 @@
 import http.client
+import io
+import subprocess
+import sys
+import tempfile
+import urllib.error
 import zipfile
 from datetime import UTC, date
 from datetime import datetime as dt
@@ -7,7 +12,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from pipeline import gtfs, live
 from pipeline.gtfs import FEEDS, Match, build, download, matched_share, read_plan, update_gtfs
+from tests.pipeline.test_live import IDENTITY_HEADER, JOB_CLIENT, Store
+from tests.pipeline.test_live import store as store  # fixture: the fake blob container
 
 TODAY = date(2026, 11, 12)  # a Thursday
 NOW = dt(2026, 11, 12, 10, 0, tzinfo=UTC)
@@ -375,6 +383,24 @@ def test_the_matched_share_counts_the_trips_of_the_first_day_found_a_week_earlie
     )
 
 
+@pytest.mark.parametrize("extra_row", [False, True])
+def test_an_old_replay_table_is_matched_on_its_newest_day_of_the_weekday(
+    feeds, tmp_path, extra_row
+):
+    # the table ends on Thursday the 5th, two weeks before the feed's first day, Thursday the 19th;
+    # a later Monday row moves its last day but not the Thursday that is compared
+    replay = write_replay(tmp_path / "replay.parquet")
+    if extra_row:
+        monday = pl.DataFrame(
+            [("2", date(2026, 11, 9), "x9", 480, 500)],
+            schema=pl.read_parquet(replay).schema,
+            orient="row",
+        )
+        pl.concat([pl.read_parquet(replay), monday]).write_parquet(replay)
+    plan = read_plan(feeds, STATIONS, date(2026, 11, 19))
+    assert matched_share(plan, replay) == Match(50.0, 4, date(2026, 11, 19))
+
+
 def test_the_matched_share_is_none_without_trips_or_without_a_replay_table(feeds, tmp_path):
     replay = write_replay(tmp_path / "replay.parquet")
     plan = read_plan(feeds, STATIONS, TODAY)
@@ -508,3 +534,215 @@ def test_a_download_that_fails_in_any_way_prints_and_skips_the_step(data_dir, ca
     assert update_gtfs(data_dir, failing, NOW) == []
     assert "gtfs: download failed (" in capsys.readouterr().out
     assert not (data_dir / "plan_fahrten.parquet").exists()
+
+
+# The job on Azure: `python -m pipeline.gtfs` with DATA_URL set works in an empty folder, pulls the
+# stations and the replay table from the blob container and pushes the three plan files back.
+PLAN_FILES = ["plan_fahrten.parquet", "plan_halte.parquet", "gruppen.parquet"]
+
+
+def seeded(blobs: Store, tmp_path: Path) -> Store:
+    """The container as the collector and the upload leave it: the stations and the replay table."""
+    STATIONS.write_parquet(tmp_path / "stations.parquet")
+    blobs.blobs["stations.parquet"] = (tmp_path / "stations.parquet").read_bytes()
+    blobs.blobs["replay.parquet"] = write_replay(tmp_path / "replay.parquet").read_bytes()
+    return blobs
+
+
+@pytest.fixture
+def passing(monkeypatch):
+    """The thresholds under the mini feeds' shares (84.6 % mapped, 50.0 % matched)."""
+    monkeypatch.setattr(gtfs, "MAPPED_MIN", 80.0)
+    monkeypatch.setattr(gtfs, "MATCHED_MIN", 45.0)
+
+
+def run_job(fetch=None, now=NOW) -> None:
+    gtfs.main([], fetch=fetch or fake_download(), now=lambda: now)
+
+
+def test_the_job_pushes_the_three_plan_files_and_nothing_else(tmp_path, store, capsys, passing):
+    blobs, _ = store
+    seeded(blobs, tmp_path)
+    run_job()
+    assert blobs.writes == [("PUT", name) for name in PLAN_FILES]
+    assert pl.read_parquet(io.BytesIO(blobs.blobs["plan_fahrten.parquet"])).height == 4
+    assert pl.read_parquet(io.BytesIO(blobs.blobs["plan_halte.parquet"])).height == 10
+    assert pl.read_parquet(io.BytesIO(blobs.blobs["gruppen.parquet"])).height == 5
+    # the token is the job's own identity's, asked for before any feed is fetched
+    assert [t["client_id"] for t in blobs.tokens] == [JOB_CLIENT]
+    assert blobs.tokens[0]["header"] == IDENTITY_HEADER
+    assert "GTFS check FAILED" not in capsys.readouterr().out
+
+
+def test_the_job_logs_one_line_with_both_shares_the_trips_and_the_dates(
+    tmp_path, store, capsys, passing
+):
+    seeded(store[0], tmp_path)
+    run_job()
+    lines = [x for x in capsys.readouterr().out.splitlines() if x.startswith("gtfs:")]
+    assert lines == [
+        "gtfs: 84.6 % of 13 stop times mapped, 4 trips, dates 2026-11-12 to 2026-12-01, "
+        "50.0 % of 4 trips on 2026-11-12 matched a week earlier"
+    ]
+
+
+def test_a_share_below_its_threshold_pushes_nothing_keeps_yesterday_and_exits_1(
+    tmp_path, store, capsys, monkeypatch
+):
+    blobs, _ = store
+    seeded(blobs, tmp_path)
+    blobs.blobs["plan_fahrten.parquet"] = b"yesterday"
+    monkeypatch.setattr(gtfs, "MATCHED_MIN", 60.0)
+    with pytest.raises(SystemExit) as stop:
+        run_job()
+    assert stop.value.code == 1
+    assert blobs.writes == []
+    assert blobs.blobs["plan_fahrten.parquet"] == b"yesterday"
+    assert "GTFS check FAILED: matched share 50.0 below 60.0" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("missing", ["stations.parquet", "replay.parquet"])
+def test_a_missing_input_in_the_container_stops_the_job_before_the_download(
+    tmp_path, store, missing
+):
+    blobs, _ = store
+    seeded(blobs, tmp_path)
+    del blobs.blobs[missing]
+    asked: list[Path] = []
+
+    def fetch(directory: Path) -> dict[str, Path]:
+        asked.append(directory)
+        return {}
+
+    with pytest.raises(SystemExit, match=f"{missing} is not in the container"):
+        run_job(fetch)
+    assert asked == [] and blobs.writes == []
+
+
+def test_a_failed_download_ends_the_job_with_exit_1_and_pushes_nothing(tmp_path, store, capsys):
+    blobs, _ = store
+    seeded(blobs, tmp_path)
+
+    def failing(_: Path) -> dict[str, Path]:
+        raise OSError("no network")
+
+    with pytest.raises(SystemExit) as stop:
+        run_job(failing)
+    assert stop.value.code == 1
+    assert blobs.writes == []
+    assert "gtfs: download failed (no network)" in capsys.readouterr().out
+
+
+def test_an_unreachable_identity_endpoint_ends_the_job_before_the_download(
+    tmp_path, store, monkeypatch
+):
+    blobs, _ = store
+    seeded(blobs, tmp_path)
+    monkeypatch.setenv("IDENTITY_ENDPOINT", "http://127.0.0.1:9/msi")  # nothing listens there
+
+    def fetch(_: Path) -> dict[str, Path]:
+        raise AssertionError("downloaded")
+
+    with pytest.raises(SystemExit, match="^token failed: "):
+        run_job(fetch)
+    assert blobs.writes == []
+
+
+def test_a_failed_pull_ends_the_job_with_one_line_and_pushes_nothing(tmp_path, store):
+    blobs, _ = store
+    seeded(blobs, tmp_path)
+    blobs.broken.add("stations.parquet")
+    with pytest.raises(SystemExit, match="download failed: stations.parquet: HTTP 500"):
+        run_job()
+    assert blobs.writes == []
+
+
+def test_without_data_url_the_step_runs_on_the_data_folder(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("DATA_URL", raising=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    STATIONS.write_parquet(tmp_path / "data" / "stations.parquet")
+    run_job()
+    assert pl.read_parquet(tmp_path / "data" / "plan_fahrten.parquet").height == 4
+    assert sorted(p.name for p in (tmp_path / "data").glob("*.parquet")) == sorted(
+        [*PLAN_FILES, "stations.parquet"]
+    )
+    assert capsys.readouterr().out.startswith("gtfs: 84.6 % of 13 stop times mapped")
+
+
+def test_without_data_url_a_share_below_its_threshold_exits_1(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("DATA_URL", raising=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    STATIONS.write_parquet(tmp_path / "data" / "stations.parquet")
+    monkeypatch.setattr(gtfs, "MAPPED_MIN", 90.0)
+    with pytest.raises(SystemExit) as stop:
+        run_job()
+    assert stop.value.code == 1
+    assert "GTFS check FAILED: mapped share 84.6 below 90.0" in capsys.readouterr().out
+
+
+def flaky_put(monkeypatch, fails: set[int], name: str | None = None) -> list[str]:
+    """Fail the PUTs with these 1-based numbers (all PUTs of `name` when given) with HTTP 503;
+    returns the names asked for."""
+    real, asked = live._blob, []
+
+    def blob(method: str, url: str, token: str, body: bytes | None = None) -> bytes:
+        if method == "PUT":
+            asked.append(url.rsplit("/", 1)[1])
+            if len(asked) in fails or asked[-1] == name:
+                raise urllib.error.HTTPError(url, 503, "busy", None, None)  # type: ignore[arg-type]
+        return real(method, url, token, body)
+
+    monkeypatch.setattr(live, "_blob", blob)
+    return asked
+
+
+def test_a_transient_failed_put_is_retried_with_the_whole_push(
+    tmp_path, store, monkeypatch, passing
+):
+    blobs, _ = store
+    seeded(blobs, tmp_path)
+    asked = flaky_put(monkeypatch, {2})  # the second file fails once
+    run_job()
+    assert len(asked) == 5  # the first file, the failed one, then all three again
+    assert [n for _, n in blobs.writes[-3:]] == PLAN_FILES
+    assert sorted(set(n for _, n in blobs.writes)) == sorted(PLAN_FILES)
+
+
+def test_a_put_that_keeps_failing_exits_1_after_one_retry(tmp_path, store, monkeypatch, passing):
+    seeded(store[0], tmp_path)
+    asked = flaky_put(monkeypatch, set(), "plan_halte.parquet")
+    with pytest.raises(SystemExit, match="blob sync failed: plan_halte.parquet: HTTP 503"):
+        run_job()
+    assert asked.count("plan_halte.parquet") == 2
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_the_job_leaves_nothing_in_the_temporary_folder(
+    tmp_path, store, monkeypatch, passing, failing
+):
+    seeded(store[0], tmp_path)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    if failing:
+        monkeypatch.setattr(gtfs, "MATCHED_MIN", 60.0)
+        with pytest.raises(SystemExit):
+            run_job()
+    else:
+        run_job()
+    assert list(temp.iterdir()) == []
+
+
+def test_arguments_are_refused():
+    with pytest.raises(SystemExit, match="usage: python -m pipeline.gtfs"):
+        gtfs.main(["--now"])
+
+
+def test_the_job_imports_without_the_download_library():
+    """The API image leaves the `pipeline` dependency group (huggingface-hub) out."""
+    code = "import sys; sys.modules['huggingface_hub'] = None; import pipeline.gtfs"
+    root = Path(__file__).resolve().parents[2]
+    done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
