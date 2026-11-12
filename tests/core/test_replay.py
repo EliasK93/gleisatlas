@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, timedelta
 
 import polars as pl
@@ -366,6 +367,75 @@ def test_a_tie_between_coupled_trains_takes_the_leg_s_line_then_the_lower_trip()
     assert pick(linie=["RE 9"]) == ["t1"]  # no trip of that line: the lower trip
 
 
+def test_a_tie_takes_the_trip_of_the_legs_train_type_before_the_lower_trip():
+    # two different trains at the same stops and minutes, as the feed's "IC 55" and "ICE 43" are
+    # in our data: IC 2441 and ICE 204 (neither name starts with the leg's)
+    rows = frame(
+        [
+            *ride(MON, "t1", "ICE 204:X", "A", "B", (480, 0), (520, 9)),
+            *ride(MON, "t2", "IC 2441:Y", "A", "B", (480, 0), (520, 3)),
+        ]
+    )
+    legs = pl.DataFrame(
+        {
+            "key": [1, 2, 3],
+            "ab_eva": ["A"] * 3,
+            "ab": [480] * 3,
+            "an_eva": ["B"] * 3,
+            "an": [520] * 3,
+            "linie": ["IC 55", "ICE 43", "RE 9"],
+        }
+    )
+    assert match_legs(legs, rows, NO_GROUPS).select("key", "trip").rows() == [
+        (1, "t2"),  # "IC" is not "ICE"
+        (2, "t1"),
+        (3, "t1"),  # no train of its type: the lower trip
+    ]
+
+
+def test_the_line_prefix_still_decides_between_trips_of_the_legs_type():
+    rows = frame(
+        [
+            *ride(MON, "t1", "ICE 204:X", "A", "B", (480, 0), (520, 0)),
+            *ride(MON, "t2", "ICE 43:Y", "A", "B", (480, 0), (520, 0)),
+        ]
+    )
+    legs = pl.DataFrame(
+        {
+            "key": [1],
+            "ab_eva": ["A"],
+            "ab": [480],
+            "an_eva": ["B"],
+            "an": [520],
+            "linie": ["ICE 43"],
+        }
+    )
+    assert match_legs(legs, rows, NO_GROUPS)["trip"].to_list() == ["t2"]
+
+
+def test_connections_that_matched_the_same_past_trips_on_every_day_have_equal_trips():
+    # other names, same stops and minutes: the same trains in the data
+    other = Connection(
+        legs=(replace(RE1, fahrt=7, linie="RB 7"), replace(RE2, fahrt=8, linie="RB 8"))
+    )
+    for min_n in (3, 15):  # a day-by-day replay, and the legs combined as independent
+        same, twin, shorter = (
+            s.trips
+            for s in replay(
+                [CHANGE, other, Connection(legs=(RE1,))], FOUR_DAYS, FRI, NO_GROUPS, min_n=min_n
+            )
+        )
+        assert same == twin != shorter
+        assert hash(same) == hash(twin)
+        assert same[0][0] == (MON, "a1")  # per leg, per day
+        assert len(same) == 2 and len(shorter) == 1
+
+
+def test_a_connection_without_a_match_has_empty_trips():
+    [stats] = replay([CHANGE], FOUR_DAYS, MON, NO_GROUPS)
+    assert stats.trips == ((), ())
+
+
 def test_the_replay_matches_a_coupled_train_by_the_leg_s_line():
     rows = frame(
         [
@@ -375,3 +445,66 @@ def test_the_replay_matches_a_coupled_train_by_the_leg_s_line():
     )
     [stats] = replay([Connection(legs=(RE1,))], rows, TUE, NO_GROUPS, min_n=1)
     assert stats.median == 520.0  # the RE 1, not the lower trip "a" of the RB 9
+
+
+def test_a_leg_takes_only_trains_of_its_own_type_once_it_has_found_one():
+    rows = frame(
+        [
+            # Monday: both trains; Tuesday: only the ICE; Wednesday: both; Thursday: only the IC
+            *ride(MON, "m1", "ICE 204:X", "A", "B", (480, 0), (520, 9)),
+            *ride(MON, "m2", "IC 2441:Y", "A", "B", (480, 0), (520, 3)),
+            *ride(TUE, "u1", "ICE 204:X", "A", "B", (480, 0), (520, 8)),
+            *ride(WED, "w1", "ICE 204:X", "A", "B", (480, 0), (520, 7)),
+            *ride(WED, "w2", "IC 2441:Y", "A", "B", (480, 0), (520, 2)),
+            *ride(THU, "h2", "IC 2441:Y", "A", "B", (480, 0), (520, 1)),
+        ]
+    )
+    legs = pl.DataFrame(
+        {
+            "key": [1, 2],
+            "ab_eva": ["A"] * 2,
+            "ab": [480] * 2,
+            "an_eva": ["B"] * 2,
+            "an": [520] * 2,
+            "linie": ["IC 55", "ICE 43"],
+        }
+    )
+    found = match_legs(legs, rows, NO_GROUPS)
+    assert found.filter(pl.col("key") == 1).select("day", "trip").rows() == [
+        (MON, "m2"),
+        (WED, "w2"),
+        (THU, "h2"),  # not Tuesday: no IC that day, and the ICE is another train
+    ]
+    assert found.filter(pl.col("key") == 2).select("day", "trip").rows() == [
+        (MON, "m1"),
+        (TUE, "u1"),
+        (WED, "w1"),
+    ]
+
+
+def test_a_leg_whose_type_never_occurs_still_matches_by_the_old_order():
+    # RE 9 is "OE" in the data, and a numbered EC "27" has no letters at all
+    rows = frame(
+        [
+            *ride(MON, "t2", "OE 1:X", "A", "B", (480, 0), (520, 0)),
+            *ride(MON, "t1", "ICE 9:Y", "A", "B", (480, 0), (520, 0)),
+            *ride(TUE, "t3", "OE 1:X", "A", "B", (480, 0), (520, 0)),
+            *ride(MON, "k2", "27:Z", "C", "D", (480, 0), (520, 0)),
+            *ride(MON, "k1", "ICE 9:Z", "C", "D", (480, 0), (520, 0)),
+        ]
+    )
+    legs = pl.DataFrame(
+        {
+            "key": [1, 2],
+            "ab_eva": ["A", "C"],
+            "ab": [480, 480],
+            "an_eva": ["B", "D"],
+            "an": [520, 520],
+            "linie": ["RE 9", "27"],
+        }
+    )
+    assert match_legs(legs, rows, NO_GROUPS).select("key", "day", "trip").rows() == [
+        (1, MON, "t1"),  # no OE-like train: the lower trip as before
+        (1, TUE, "t3"),
+        (2, MON, "k2"),  # "27" has the empty type, like "27:Z"
+    ]

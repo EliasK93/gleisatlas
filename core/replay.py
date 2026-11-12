@@ -5,7 +5,7 @@ arrival, cancellation and transfer statistics from the actual times of those day
 # (Polars' join, filter and group_by stubs are partially unknown under strict mode.)
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from math import prod
 from typing import Literal
@@ -55,6 +55,9 @@ class ReplayStats:
     punctual_share: float | None
     deadline_share: float | None  # None without a deadline
     transfers: tuple[TransferStats, ...]
+    # per leg, the (day, trip) pairs it matched on every day it ran: equal for two connections that
+    # are the same trains in the data; not part of the comparison of two statistics
+    trips: tuple[tuple[tuple[date, str], ...], ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -98,9 +101,12 @@ def match_legs(legs: pl.DataFrame, rows: pl.DataFrame, gruppen: pl.DataFrame) ->
     (eva, day, trip, ab_plan, an_plan, and linie when the legs have one); `gruppen` is the station
     group table (eva, gruppe). A trip matches when it has a stop in the group of ab_eva with
     ab_plan == ab and one in the group of an_eva with an_plan == an; the alight stop is later by
-    plan since an > ab. Of several (coupled trains) the one whose linie, by `core.search.norm`,
-    starts with the leg's wins, then the lower trip. A leg without a match on a day did not run
-    that day.
+    plan since an > ab. A leg that found a train of its own type (the leading letters of the
+    linie by `core.search.norm`: "ICE" is not "IC") on at least one day takes only such trains: on
+    a day without one it did not run. A leg whose type never occurs (a renamed service) takes any.
+    Of several candidates on a day (coupled trains, or two trains in the feed that share a path)
+    the one of the leg's type wins, then the one whose linie starts with the leg's, then the lower
+    trip.
     shortcut: a GTFS trip that starts after midnight but is encoded as 24:10 on the day before
     never matches, since our trip counts from its own start day (00:10 of the next day); revisit
     when night trips show no history."""
@@ -124,13 +130,16 @@ def _match(legs: pl.DataFrame, trips: pl.DataFrame) -> pl.DataFrame:
     found = board.join(alight.select("key", "day", "trip"), on=["key", "day", "trip"])
     if "linie" in legs.columns:
         normed = {c: pl.col(c).map_elements(norm, return_dtype=pl.String) for c in ("linie", "leg")}
+        kind = {c: normed[c].str.extract(r"^(\p{L}*)", 1) for c in normed}
         found = found.join(legs.select("key", leg="linie"), on="key").with_columns(
-            other=~normed["linie"].str.starts_with(normed["leg"])
+            other_type=kind["linie"] != kind["leg"],
+            other=~normed["linie"].str.starts_with(normed["leg"]),
         )
     else:
-        found = found.with_columns(other=pl.lit(False))
+        found = found.with_columns(other_type=pl.lit(False), other=pl.lit(False))
+    found = found.filter(~pl.col("other_type") | pl.col("other_type").all().over("key"))
     return (
-        found.sort("key", "day", "other", "trip")
+        found.sort("key", "day", "other_type", "other", "trip")
         .group_by("key", "day", maintain_order=True)
         .agg(pl.col("trip").first())
         .sort("key", "day")
@@ -374,7 +383,8 @@ def replay(
     `umstieg_min` is after the next train's actual departure; then the first train of the next
     leg's line that leaves in time takes over (`_Day.fallback`), or the day fails. `frist` is a
     deadline in minutes since the date's midnight. With fewer than `min_n` days and a transfer the
-    legs are combined as if independent."""
+    legs are combined as if independent. Each result carries `trips`, the past trips its legs
+    matched."""
     if not connections:
         return []
     group = dict(gruppen.select("eva", "gruppe").iter_rows())
@@ -427,9 +437,10 @@ def replay(
         tally, counted = _replay_days(connection, mine, by_day, umstieg_min)
         if len(counted) < min_n and len(connection.legs) > 1:
             tally, n, used = _independent(connection, mine, by_day, umstieg_min)
-            out.append(_stats(tally, connection, n, used, frist, min_n, True))
+            stats = _stats(tally, connection, n, used, frist, min_n, True)
         else:
-            out.append(_stats(tally, connection, len(counted), counted, frist, min_n, False))
+            stats = _stats(tally, connection, len(counted), counted, frist, min_n, False)
+        out.append(replace(stats, trips=tuple(tuple(m.items()) for m in mine)))
     return out
 
 
