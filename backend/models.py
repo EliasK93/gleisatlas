@@ -328,3 +328,54 @@ class Datenstand(BaseModel):
     # ISO days the collector kept after letzter_tag and before today (Europe/Berlin), ascending:
     # /tageskarte serves them like complete days
     live_tage: list[str]
+
+
+class Teilstrecke(BaseModel):
+    """One train of a connection; times are planned, in minutes since the date's midnight."""
+
+    linie: str  # as in the timetable feed, e.g. "RE1", "ICE" or "27" (an EC)
+    von_eva: str
+    von_name: str
+    ab: int
+    nach_eva: str
+    nach_name: str
+    an: int
+
+
+class Umstieg(BaseModel):
+    risiko: float | None  # share of the days that reached it on which it was missed
+    p80: float | None  # planned minutes for the change that would have sufficed on 80 % of days
+    p90: float | None
+    p95: float | None
+
+
+class Verbindung(BaseModel):
+    ab: int  # planned departure of the first train, minutes since the date's midnight
+    an: int  # planned arrival of the last train
+    umstiege: int
+    teilstrecken: list[Teilstrecke]
+    n: int  # past days counted; with `unabhaengig`, the smallest sample of a train
+    wenig_daten: bool  # n is below the threshold for a reliable sample
+    unabhaengig: bool  # the trains' own days were combined as if independent
+    median: float | None  # actual arrival, minutes since the date's midnight; None if it fails
+    p90: float | None
+    ausfallrisiko: float | None  # share of days cancelled at a boarding or alighting stop
+    puenktlich: float | None  # share of days arriving less than 6 minutes late
+    frist_anteil: float | None  # share of days arriving by `frist`; None without a deadline
+    wechsel: list[Umstieg]  # one per change, in travel order
+
+
+class Verbindungen(BaseModel):
+    datum: date
+    stichprobe_von: date | None  # first and last past day behind the statistics; None without
+    stichprobe_bis: date | None
+    verbindungen: list[Verbindung]  # by departure
+
+
+class Umstiegszeit(BaseModel):
+    bhf: str
+    umstieg_min: int
+    n: int  # arrivals counted, cancelled stops left out
+    p80: float  # planned change in minutes that would have sufficed on 80, 90 and 95 % of arrivals
+    p90: float
+    p95: float

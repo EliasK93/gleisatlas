@@ -1304,6 +1304,220 @@
      }
     }
    }
+  },
+  "/verbindungen": {
+   "get": {
+    "summary": "Verbindungen",
+    "description": "The connections whose departure from `von` (`bezug=ab`) or arrival at `nach` (`bezug=an`)\nlies in [zeit, zeit + fenster] on `datum`, each with its statistics over the past days of the\ndate's day type. `von` and `nach` stand for their whole station groups.",
+    "operationId": "getVerbindungen",
+    "parameters": [
+     {
+      "name": "von",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9]+$",
+       "title": "Von"
+      }
+     },
+     {
+      "name": "nach",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9]+$",
+       "title": "Nach"
+      }
+     },
+     {
+      "name": "datum",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "title": "Datum"
+      }
+     },
+     {
+      "name": "zeit",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+       "title": "Zeit"
+      }
+     },
+     {
+      "name": "fenster",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 240,
+       "minimum": 15,
+       "default": 90,
+       "title": "Fenster"
+      }
+     },
+     {
+      "name": "bezug",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "ab",
+        "an"
+       ],
+       "type": "string",
+       "default": "ab",
+       "title": "Bezug"
+      }
+     },
+     {
+      "name": "kategorien",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "enum": [
+           "fern",
+           "regional"
+          ],
+          "type": "string"
+         }
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kategorien"
+      }
+     },
+     {
+      "name": "max_umstiege",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 3,
+       "minimum": 0,
+       "default": 2,
+       "title": "Max Umstiege"
+      }
+     },
+     {
+      "name": "umstieg_min",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 30,
+       "minimum": 0,
+       "default": 5,
+       "title": "Umstieg Min"
+      }
+     },
+     {
+      "name": "frist",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Frist"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Verbindungen"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/umstiegszeit": {
+   "get": {
+    "summary": "Umstiegszeit",
+    "description": "The change time at a station that would have sufficed on 80, 90 and 95 % of the arrivals\nof the last 120 days.",
+    "operationId": "getUmstiegszeit",
+    "parameters": [
+     {
+      "name": "bhf",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9]+$",
+       "title": "Bhf"
+      }
+     },
+     {
+      "name": "umstieg_min",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 30,
+       "minimum": 0,
+       "default": 5,
+       "title": "Umstieg Min"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Umstiegszeit"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -3398,6 +3612,50 @@
     ],
     "title": "Tagesverlauf"
    },
+   "Teilstrecke": {
+    "properties": {
+     "linie": {
+      "type": "string",
+      "title": "Linie"
+     },
+     "von_eva": {
+      "type": "string",
+      "title": "Von Eva"
+     },
+     "von_name": {
+      "type": "string",
+      "title": "Von Name"
+     },
+     "ab": {
+      "type": "integer",
+      "title": "Ab"
+     },
+     "nach_eva": {
+      "type": "string",
+      "title": "Nach Eva"
+     },
+     "nach_name": {
+      "type": "string",
+      "title": "Nach Name"
+     },
+     "an": {
+      "type": "integer",
+      "title": "An"
+     }
+    },
+    "type": "object",
+    "required": [
+     "linie",
+     "von_eva",
+     "von_name",
+     "ab",
+     "nach_eva",
+     "nach_name",
+     "an"
+    ],
+    "title": "Teilstrecke",
+    "description": "One train of a connection; times are planned, in minutes since the date's midnight."
+   },
    "Trend": {
     "properties": {
      "puenktlich": {
@@ -3455,6 +3713,100 @@
     "title": "Trend",
     "description": "Centred 28-day rolling median of the daily values; None with fewer than 14 values."
    },
+   "Umstieg": {
+    "properties": {
+     "risiko": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Risiko"
+     },
+     "p80": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "P80"
+     },
+     "p90": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "P90"
+     },
+     "p95": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "P95"
+     }
+    },
+    "type": "object",
+    "required": [
+     "risiko",
+     "p80",
+     "p90",
+     "p95"
+    ],
+    "title": "Umstieg"
+   },
+   "Umstiegszeit": {
+    "properties": {
+     "bhf": {
+      "type": "string",
+      "title": "Bhf"
+     },
+     "umstieg_min": {
+      "type": "integer",
+      "title": "Umstieg Min"
+     },
+     "n": {
+      "type": "integer",
+      "title": "N"
+     },
+     "p80": {
+      "type": "number",
+      "title": "P80"
+     },
+     "p90": {
+      "type": "number",
+      "title": "P90"
+     },
+     "p95": {
+      "type": "number",
+      "title": "P95"
+     }
+    },
+    "type": "object",
+    "required": [
+     "bhf",
+     "umstieg_min",
+     "n",
+     "p80",
+     "p90",
+     "p95"
+    ],
+    "title": "Umstiegszeit"
+   },
    "ValidationError": {
     "properties": {
      "loc": {
@@ -3494,6 +3846,168 @@
      "type"
     ],
     "title": "ValidationError"
+   },
+   "Verbindung": {
+    "properties": {
+     "ab": {
+      "type": "integer",
+      "title": "Ab"
+     },
+     "an": {
+      "type": "integer",
+      "title": "An"
+     },
+     "umstiege": {
+      "type": "integer",
+      "title": "Umstiege"
+     },
+     "teilstrecken": {
+      "items": {
+       "$ref": "#/components/schemas/Teilstrecke"
+      },
+      "type": "array",
+      "title": "Teilstrecken"
+     },
+     "n": {
+      "type": "integer",
+      "title": "N"
+     },
+     "wenig_daten": {
+      "type": "boolean",
+      "title": "Wenig Daten"
+     },
+     "unabhaengig": {
+      "type": "boolean",
+      "title": "Unabhaengig"
+     },
+     "median": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Median"
+     },
+     "p90": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "P90"
+     },
+     "ausfallrisiko": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ausfallrisiko"
+     },
+     "puenktlich": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Puenktlich"
+     },
+     "frist_anteil": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Frist Anteil"
+     },
+     "wechsel": {
+      "items": {
+       "$ref": "#/components/schemas/Umstieg"
+      },
+      "type": "array",
+      "title": "Wechsel"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ab",
+     "an",
+     "umstiege",
+     "teilstrecken",
+     "n",
+     "wenig_daten",
+     "unabhaengig",
+     "median",
+     "p90",
+     "ausfallrisiko",
+     "puenktlich",
+     "frist_anteil",
+     "wechsel"
+    ],
+    "title": "Verbindung"
+   },
+   "Verbindungen": {
+    "properties": {
+     "datum": {
+      "type": "string",
+      "format": "date",
+      "title": "Datum"
+     },
+     "stichprobe_von": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stichprobe Von"
+     },
+     "stichprobe_bis": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stichprobe Bis"
+     },
+     "verbindungen": {
+      "items": {
+       "$ref": "#/components/schemas/Verbindung"
+      },
+      "type": "array",
+      "title": "Verbindungen"
+     }
+    },
+    "type": "object",
+    "required": [
+     "datum",
+     "stichprobe_von",
+     "stichprobe_bis",
+     "verbindungen"
+    ],
+    "title": "Verbindungen"
    },
    "Zeitverlauf": {
     "properties": {

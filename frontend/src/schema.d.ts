@@ -299,6 +299,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/verbindungen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verbindungen
+         * @description The connections whose departure from `von` (`bezug=ab`) or arrival at `nach` (`bezug=an`)
+         *     lies in [zeit, zeit + fenster] on `datum`, each with its statistics over the past days of the
+         *     date's day type. `von` and `nach` stand for their whole station groups.
+         */
+        get: operations["getVerbindungen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/umstiegszeit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Umstiegszeit
+         * @description The change time at a station that would have sufficed on 80, 90 and 95 % of the arrivals
+         *     of the last 120 days.
+         */
+        get: operations["getUmstiegszeit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -897,6 +940,26 @@ export interface components {
             tage: components["schemas"]["Tag"][];
         };
         /**
+         * Teilstrecke
+         * @description One train of a connection; times are planned, in minutes since the date's midnight.
+         */
+        Teilstrecke: {
+            /** Linie */
+            linie: string;
+            /** Von Eva */
+            von_eva: string;
+            /** Von Name */
+            von_name: string;
+            /** Ab */
+            ab: number;
+            /** Nach Eva */
+            nach_eva: string;
+            /** Nach Name */
+            nach_name: string;
+            /** An */
+            an: number;
+        };
+        /**
          * Trend
          * @description Centred 28-day rolling median of the daily values; None with fewer than 14 values.
          */
@@ -910,6 +973,32 @@ export interface components {
             /** P90 */
             p90: number | null;
         };
+        /** Umstieg */
+        Umstieg: {
+            /** Risiko */
+            risiko: number | null;
+            /** P80 */
+            p80: number | null;
+            /** P90 */
+            p90: number | null;
+            /** P95 */
+            p95: number | null;
+        };
+        /** Umstiegszeit */
+        Umstiegszeit: {
+            /** Bhf */
+            bhf: string;
+            /** Umstieg Min */
+            umstieg_min: number;
+            /** N */
+            n: number;
+            /** P80 */
+            p80: number;
+            /** P90 */
+            p90: number;
+            /** P95 */
+            p95: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -922,6 +1011,49 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** Verbindung */
+        Verbindung: {
+            /** Ab */
+            ab: number;
+            /** An */
+            an: number;
+            /** Umstiege */
+            umstiege: number;
+            /** Teilstrecken */
+            teilstrecken: components["schemas"]["Teilstrecke"][];
+            /** N */
+            n: number;
+            /** Wenig Daten */
+            wenig_daten: boolean;
+            /** Unabhaengig */
+            unabhaengig: boolean;
+            /** Median */
+            median: number | null;
+            /** P90 */
+            p90: number | null;
+            /** Ausfallrisiko */
+            ausfallrisiko: number | null;
+            /** Puenktlich */
+            puenktlich: number | null;
+            /** Frist Anteil */
+            frist_anteil: number | null;
+            /** Wechsel */
+            wechsel: components["schemas"]["Umstieg"][];
+        };
+        /** Verbindungen */
+        Verbindungen: {
+            /**
+             * Datum
+             * Format: date
+             */
+            datum: string;
+            /** Stichprobe Von */
+            stichprobe_von: string | null;
+            /** Stichprobe Bis */
+            stichprobe_bis: string | null;
+            /** Verbindungen */
+            verbindungen: components["schemas"]["Verbindung"][];
         };
         /** Zeitverlauf */
         Zeitverlauf: {
@@ -1495,6 +1627,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Datenstand"];
+                };
+            };
+        };
+    };
+    getVerbindungen: {
+        parameters: {
+            query: {
+                von: string;
+                nach: string;
+                datum: string;
+                zeit: string;
+                fenster?: number;
+                bezug?: "ab" | "an";
+                kategorien?: ("fern" | "regional")[] | null;
+                max_umstiege?: number;
+                umstieg_min?: number;
+                frist?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verbindungen"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getUmstiegszeit: {
+        parameters: {
+            query: {
+                bhf: string;
+                umstieg_min?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Umstiegszeit"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -58,13 +58,21 @@ from backend.models import (
     Tageskarte,
     TageskartenStation,
     Tagesverlauf,
+    Teilstrecke,
     Trend,
+    Umstieg,
+    Umstiegszeit,
+    Verbindung,
+    Verbindungen,
     Zeitverlauf,
 )
 from core.categories import FERN, REGIONAL
+from core.connections import find_connections
 from core.normal import FLOORS, deviation_class, normal, reference_days
 from core.periods import full_coverage_start, local_time, timetable_changes
 from core.rankings import Metric, counted, higher_is_better, rank
+from core.replay import replay
+from core.replay import umstiegszeit as station_transfer
 from core.search import line_hits, norm
 from core.stations import LAND_CODES
 from core.stats import CellStats, cell_stats_frame, delay_bins
@@ -93,6 +101,15 @@ LIVE_TAGE_PATH = os.environ.get("LIVE_TAGE_PATH", "data/live_tage.parquet")
 LARGE_PATH = os.environ.get("LARGE_PATH", "data/large.parquet")
 # the last 28 days' trips, one row per stop (pipeline.update); the Bildfahrplan reads one line's day
 FAHRTEN_PATH = os.environ.get("FAHRTEN_PATH", "data/fahrten.parquet")
+# the planner: the timetable of the coming weeks (plan_fahrten, plan_halte; pipeline.gtfs) and the
+# last 120 days of stop rows (replay, sorted by eva); the routes read them lazily
+# shortcut: not in DATA_FILES, so the deployed API answers 503 on the planner routes until the
+# data is uploaded; add them with the planner UI milestone.
+PLAN_FAHRTEN_PATH = os.environ.get("PLAN_FAHRTEN_PATH", "data/plan_fahrten.parquet")
+PLAN_HALTE_PATH = os.environ.get("PLAN_HALTE_PATH", "data/plan_halte.parquet")
+REPLAY_PATH = os.environ.get("REPLAY_PATH", "data/replay.parquet")
+# every station EVA with its station group (pipeline.gtfs)
+GRUPPEN_PATH = os.environ.get("GRUPPEN_PATH", "data/gruppen.parquet")
 # see backend/fetch.py. These are downloaded at start. The files of the collector (HEUTE_PATH,
 # LIVE_TAGE_PATH) change while the API runs: fetch.refresh_live keeps them current, and
 # HEUTE_REST_PATH (piebro's raw data, written by pipeline.update) is never downloaded.
@@ -1690,3 +1707,190 @@ def warm_up() -> None:
         except Exception as e:  # a warm-up must never take the process down
             log.info("warm-up failed: %s: %s", name, e)
     log.info("warm-up done in %dms", (time.perf_counter() - began) * 1000)
+
+
+class Plan(NamedTuple):
+    fahrten: pl.DataFrame
+    halte: pl.DataFrame
+    first: date | None  # the first and last date any trip runs
+    last: date | None
+
+
+@lru_cache(maxsize=1)
+def _plan(files: tuple[tuple[str, int], ...]) -> Plan:
+    """The two plan tables (about 7 MB); the mtimes are the cache key."""
+    fahrten, halte = (collect(pl.scan_parquet(path)) for path, _ in files)
+    first: date | None = fahrten.select(pl.col("tage").explode().min()).item()
+    last: date | None = fahrten.select(pl.col("tage").explode().max()).item()
+    return Plan(fahrten, halte, first, last)
+
+
+class Gruppen(NamedTuple):
+    table: pl.DataFrame  # (eva, gruppe), as the engine takes it
+    gruppe: dict[str, str]  # eva -> its station group
+    members: dict[str, list[str]]  # group -> every eva in it
+
+
+@lru_cache(maxsize=1)
+def _gruppen(files: tuple[tuple[str, int], ...]) -> Gruppen:
+    """The station group table of every EVA; the mtime is the cache key."""
+    table = collect(pl.scan_parquet(files[0][0]).select("eva", "gruppe"))
+    gruppe = dict(table.iter_rows())
+    members: dict[str, list[str]] = {}
+    for eva, g in gruppe.items():
+        members.setdefault(g, []).append(eva)
+    return Gruppen(table, gruppe, members)
+
+
+def require(*paths: str) -> None:
+    """503 unless every planner file exists."""
+    if not all(os.path.exists(p) for p in paths):
+        raise HTTPException(status_code=503, detail="The planner data is not available")
+
+
+def station_group(gruppen: Gruppen, eva: str) -> list[str]:
+    """Every EVA of the station group of `eva`; 404 when the station is unknown."""
+    group = gruppen.gruppe.get(eva)
+    if group is None:
+        raise HTTPException(status_code=404, detail="Unknown station")
+    return gruppen.members[group]
+
+
+def replay_rows(gruppen: Gruppen, evas: Iterable[str]) -> pl.DataFrame:
+    """The replay table's rows at every EVA of the stations of `evas`: the engine compares stops by
+    station group, so a train at a sibling EVA counts. The file is sorted by eva, so the filter
+    reads only their row groups."""
+    siblings = {m for e in evas for m in gruppen.members.get(gruppen.gruppe.get(e, e), [e])}
+    columns = (
+        "linie",
+        "day",
+        "trip",
+        "eva",
+        "an_plan",
+        "an_delay",
+        "ab_plan",
+        "ab_delay",
+        "arrival_is_canceled",
+        "departure_is_canceled",
+    )
+    lf = pl.scan_parquet(REPLAY_PATH).select(columns).filter(pl.col("eva").is_in(sorted(siblings)))
+    return collect(lf)
+
+
+HHMM = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+
+
+def minutes(hhmm: str) -> int:
+    hours, mins = hhmm.split(":")
+    return int(hours) * 60 + int(mins)
+
+
+@app.get("/verbindungen", response_model=Verbindungen, operation_id="getVerbindungen")
+def verbindungen(
+    von: Annotated[str, Query(pattern=DIGITS)],
+    nach: Annotated[str, Query(pattern=DIGITS)],
+    datum: date,
+    zeit: Annotated[str, Query(pattern=HHMM)],
+    fenster: Annotated[int, Query(ge=15, le=240)] = 90,
+    bezug: Literal["ab", "an"] = "ab",
+    kategorien: Annotated[list[Literal["fern", "regional"]] | None, Query()] = None,
+    max_umstiege: Annotated[int, Query(ge=0, le=3)] = 2,
+    umstieg_min: Annotated[int, Query(ge=0, le=30)] = 5,
+    frist: Annotated[str | None, Query(pattern=HHMM)] = None,
+) -> Verbindungen:
+    """The connections whose departure from `von` (`bezug=ab`) or arrival at `nach` (`bezug=an`)
+    lies in [zeit, zeit + fenster] on `datum`, each with its statistics over the past days of the
+    date's day type. `von` and `nach` stand for their whole station groups."""
+    require(PLAN_FAHRTEN_PATH, PLAN_HALTE_PATH, REPLAY_PATH, GRUPPEN_PATH)
+    plan = _plan(files_of(PLAN_FAHRTEN_PATH, PLAN_HALTE_PATH))
+    gruppen = _gruppen(files_of(GRUPPEN_PATH))
+    origin, target = station_group(gruppen, von), station_group(gruppen, nach)
+    if plan.first is None or plan.last is None or not plan.first <= datum <= plan.last:
+        window = f"{plan.first}..{plan.last}" if plan.first else "none"
+        raise HTTPException(
+            status_code=422, detail=f"No timetable for that date; available: {window}"
+        )
+    if set(origin) & set(target):
+        raise HTTPException(status_code=422, detail="Origin and destination are the same station")
+    start = minutes(zeit)
+    found = find_connections(
+        plan.fahrten,
+        plan.halte,
+        datum,
+        origin,
+        target,
+        start,
+        start + fenster,
+        bezug=bezug,
+        umstieg_min=umstieg_min,
+        max_umstiege=max_umstiege,
+        kategorien=kategorien,
+    )
+    if not found:
+        return Verbindungen(datum=datum, stichprobe_von=None, stichprobe_bis=None, verbindungen=[])
+    evas = {e for c in found for leg in c.legs for e in (leg.ab_eva, leg.an_eva)}
+    stats = replay(
+        found,
+        replay_rows(gruppen, evas),
+        datum,
+        gruppen.table,
+        umstieg_min=umstieg_min,
+        frist=minutes(frist) if frist else None,
+    )
+    names = dict(
+        named_stations().filter(pl.col("eva").is_in(sorted(evas))).select("eva", "name").iter_rows()
+    )
+    days = [d for s in stats for d in (s.first_day, s.last_day) if d]
+    return Verbindungen(
+        datum=datum,
+        stichprobe_von=min(days, default=None),
+        stichprobe_bis=max(days, default=None),
+        verbindungen=[
+            Verbindung(
+                ab=c.ab,
+                an=c.an,
+                umstiege=c.umstiege,
+                teilstrecken=[
+                    Teilstrecke(
+                        linie=leg.linie,
+                        von_eva=leg.ab_eva,
+                        von_name=names.get(leg.ab_eva, leg.ab_eva),
+                        ab=leg.ab,
+                        nach_eva=leg.an_eva,
+                        nach_name=names.get(leg.an_eva, leg.an_eva),
+                        an=leg.an,
+                    )
+                    for leg in c.legs
+                ],
+                n=s.n,
+                wenig_daten=s.wenig_daten,
+                unabhaengig=s.unabhaengig,
+                median=s.median,
+                p90=s.p90,
+                ausfallrisiko=s.cancellation_risk,
+                puenktlich=s.punctual_share,
+                frist_anteil=s.deadline_share,
+                wechsel=[
+                    Umstieg(risiko=t.risk, p80=t.p80, p90=t.p90, p95=t.p95) for t in s.transfers
+                ],
+            )
+            for c, s in zip(found, stats, strict=True)
+        ],
+    )
+
+
+@app.get("/umstiegszeit", response_model=Umstiegszeit, operation_id="getUmstiegszeit")
+def umstiegszeit(
+    bhf: Annotated[str, Query(pattern=DIGITS)],
+    umstieg_min: Annotated[int, Query(ge=0, le=30)] = 5,
+) -> Umstiegszeit:
+    """The change time at a station that would have sufficed on 80, 90 and 95 % of the arrivals
+    of the last 120 days."""
+    require(REPLAY_PATH, GRUPPEN_PATH)
+    gruppen = _gruppen(files_of(GRUPPEN_PATH))
+    found = station_transfer(replay_rows(gruppen, [bhf]), bhf, gruppen.table, umstieg_min)
+    if found.p80 is None or found.p90 is None or found.p95 is None:
+        raise HTTPException(status_code=404, detail="No arrivals at that station")
+    return Umstiegszeit(
+        bhf=bhf, umstieg_min=umstieg_min, n=found.n, p80=found.p80, p90=found.p90, p95=found.p95
+    )
