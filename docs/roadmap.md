@@ -133,12 +133,13 @@ Each step gets its own plan and its own section here once it starts.
 4. [x] Show more in the Rankings (section "Show more in the Rankings")
 5. [x] The image registry on GitHub Container Registry instead of Azure Container Registry, checked with one test deploy together with the larger data (re-check: the GHCR, deploy and memory checks in [deployment.md](deployment.md) §6; the cold start, the collector and the cost checks there are still open)
 6. [x] The quality audit's fixes, tested and committed (section "Quality audit")
-7. [ ] The planner, M9+ below (the replay engine is built, the planner and transfer UI follows)
+7. [ ] The planner, M9+ below (the replay engine and the planner and transfer UI are built; the thorough quality check and the platform checks in [planner.md](planner.md) §5 and §6 are left)
 
 ## M9+ Planner (v1.0)
 - [x] Connection-source spike (ADR) (re-check: [adr/0003-connection-source.md](adr/0003-connection-source.md) is accepted; the planner's doc is [planner.md](planner.md))
 - [x] Replay engine (re-check: `uv run pytest -q tests/core/test_connections.py tests/core/test_replay.py tests/core/test_stopmap.py tests/pipeline/test_gtfs.py tests/api/test_planner_api.py`, and `uv run python -m pipeline.update` prints the `gtfs:` line with both shares; the tests that cover AC-9, AC-10 and AC-13 and the threshold flag are named in [planner.md](planner.md) §5)
-- [ ] Planner and transfer UI
+- [x] Planner and transfer UI, with the planner on Azure: the page `/planen` with the arrival bands and the transfer hints, the station check `/umstieg`, rows of identical trains merged, the train-type tie rule, the planner files fetched by the API and renewed by a daily GTFS job (re-check: `npm --prefix frontend run test:e2e`, `frontend/e2e/planner.spec.ts` and `frontend/e2e/transfer.spec.ts`; `uv run pytest -q tests/core/test_replay.py tests/api/test_planner_api.py tests/api/test_deploy_api.py tests/pipeline/test_gtfs.py tests/scripts/test_azure.py`; `az bicep build --file infra/main.bicep --stdout`; the tests that cover AC-9 to AC-15 are named in [planner.md](planner.md) §5, the Azure checks are in §6)
+- [ ] The thorough quality check of the planner: real connections against DB Navigator, unmatched trips by category and operator, a week of daily refreshes (re-check: the results are written into [planner.md](planner.md) §5)
 
 ## Ideas, unsorted
 Not planned yet; further ideas and details in SPEC 3.1 and 3.4.
@@ -157,8 +158,7 @@ Not planned yet; further ideas and details in SPEC 3.1 and 3.4.
 - If the gate is still too slow: e2e first in CI on throwaway branches, with Playwright sharding. Deferred because every run and commit on such a branch stays public.
 - Smaller items from the audit, maybe later:
   - `/suche?q=-` lists the three busiest lines: a query that normalises to nothing is a prefix of every name (`core/search.py`).
-  - `scripts/azure.py data` uploads the fifteen files one by one, so a replica that starts in the middle mixes old and new files until its next start.
-  - `pipeline/update.py` imports the private `_write` from `pipeline.live`; it wants a shared public helper.
+  - `scripts/azure.py data` uploads the files one by one, so a replica that starts in the middle mixes old and new files until its next start.
   - `cancel-in-progress` on `main` in `.github/workflows/gate.yml` can cancel the image job of the first of two quick pushes.
   - `tests/pipeline/test_live.py` calls `live.main` without unsetting `DATA_URL`, so a developer's environment can leak into the test.
   - A negative P90 is printed with an ASCII minus in one place where the rest of the app uses "−" (`frontend/src/metrics.ts`).

@@ -29,8 +29,8 @@ All views are addressable through hash/path routes with query parameters → **s
 | Discover | Weekday × hour | `/muster/heatmap?bhf=8000105&g=fern` |
 | Discover | Rankings | `/muster/rankings?typ=linien&min=1000` |
 | Discover | Time series | `/muster/zeitverlauf?bhf=8000105` |
-| Plan ("Planen") | Plan a connection | `/planen?von=…&nach=…&an=08:00-09:30&tag=di&deadline=09:00` |
-| Plan | Check a transfer | `/umstieg?bhf=8000261&an=RE4&ab=ICE599` |
+| Plan ("Planen") | Plan a connection | `/planen?start=8000207&ziel=8000105&wochentag=di&an=08:00-09:30&frist=09:00` |
+| Plan | Check a transfer (a station; the check of two trains comes later) | `/umstieg?bhf=8000261&puffer=5` |
 | Info | How to read the numbers / data and license | `/methodik` |
 
 ### 1.2 Sidebar (desktop ≥ 1024 px, 248 px wide, collapsible to a 64 px icon rail)
@@ -65,7 +65,7 @@ Active filters are filled (light accent colour), inactive ones only outlined. On
 
 ### 1.4 Mobile (< 768 px)
 
-- Sidebar → **bottom tab bar** with 4 tabs: *Karte · Live-Lage · Muster · Mehr*. "Muster" bundles heatmap/rankings/time series as a segmented switch at the top; "Mehr" contains plan a connection (bald), check transfer, methodology, theme, license.
+- Sidebar → **bottom tab bar** with 4 tabs: *Karte · Live-Lage · Muster · Mehr*. "Muster" bundles heatmap/rankings/time series as a segmented switch at the top; "Mehr" contains plan a connection and check transfer (both "bald" while the server has no timetable), methodology (bald), theme, license.
 - Filter bar → horizontally scrollable chip row (only the chips scroll, never the page) + a "Filter" button that opens a bottom sheet.
 - Search → icon at the top right, full-screen overlay.
 

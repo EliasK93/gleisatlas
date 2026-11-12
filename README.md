@@ -43,7 +43,8 @@ Built with Claude Code using test-driven development, planned milestones and rev
 - **Rankings**: the worst and best stations, lines and sections between two stops, with a minimum sample so that chance doesn't win, and records like the busiest stations and the lines with the most trains per hour. Each list starts with its top 10 and shows more on a click.
 - **Line page**: one line along its route with the four metrics per stop, the sections where trains lose or make up time (on a map and along the route), and a graphic timetable of planned against actual trips for any of the last 28 days. A section picked on the route or the map has its own link.
 - **Time series**: day by day with a trend, or monthly as a switch (lines are monthly). Timetable changes and gaps in the data are marked.
-- **Filters in the URL**: period, category (regional or long-distance), station and metric live in the link, so a shared link opens the same view.
+- **Connection planner**: start, destination, a time window and a weekday or date. Every connection of the window from the timetable is replayed on the past days of the same day type and shows its typical and worst-10% arrival, the cancellation risk, the risk of each transfer and the chance to arrive before a deadline. Thin samples are marked. A transfer check gives the change time that sufficed at a station for 80, 90 and 95% of arrivals.
+- **Filters in the URL**: period, category (regional or long-distance), station and metric live in the link, and so does the planner's search, so a shared link opens the same view.
 - **Search**: stations and lines, Ctrl+K jumps to the search field.
 - **German or English, light or dark**: the language follows the browser on the first visit. The theme follows the system or a fixed choice.
 
@@ -97,7 +98,7 @@ The last step of the update downloads the timetable feeds of the planner and che
 
 ## Deploy to Azure
 
-The site is set up for Azure Static Web Apps (frontend), Container Apps (the API, and a scheduled job for the live collector) and Blob Storage (the aggregates), described in Bicep in `infra/main.bicep`. CI builds the API image and publishes it to GitHub Container Registry, so a deploy needs no Azure registry.
+The site is set up for Azure Static Web Apps (frontend), Container Apps (the API, and scheduled jobs for the live collector and the planner's daily timetable feeds) and Blob Storage (the aggregates), described in Bicep in `infra/main.bicep`. CI builds the API image and publishes it to GitHub Container Registry, so a deploy needs no Azure registry.
 
 ## Development
 
