@@ -68,7 +68,7 @@ Needs [uv](https://docs.astral.sh/uv/) (it installs the Python version from `.py
 uv sync
 npm --prefix frontend install
 
-# build the data: the first run fetches the station coordinates and about 5 GB of train data and takes several minutes
+# build the data: the first run fetches the station coordinates, about 5 GB of train data and the timetable feeds for the planner, and takes several minutes
 uv run python -m pipeline.update
 
 # start the API (first terminal)
@@ -83,7 +83,7 @@ npm --prefix frontend run dev
 Optional fresher data for today on the Live situation page needs an application with the plan "Free" of the Timetables API in the [DB API Marketplace](https://developers.deutschebahn.com/db-api-marketplace/apis/product/timetables), with its client id and key in your environment as `DB_CLIENT_ID` and `DB_API_KEY`, never in the repository. Without the key the page works as well: today then comes from the raw data that [piebro/deutsche-bahn-data](https://huggingface.co/datasets/piebro/deutsche-bahn-data) has already published for the day, which is partial and up to about 10 hours behind.
 
 ```sh
-# fetch the new months and days, for example once a day
+# fetch the new months and days and the current timetable feeds, for example once a day
 uv run python -m pipeline.update
 
 # refresh the station coordinates from Wikidata (rarely needed)
@@ -92,6 +92,8 @@ uv run python -m pipeline.coords
 # collect live data for today at the 131 large stations (needs the key, run it every 15 minutes)
 uv run python -m pipeline.live
 ```
+
+The last step of the update downloads the timetable feeds of the planner and checks how many of their stops and trips match the train data. A check below its threshold prints `GTFS check FAILED` and ends the update with exit code 1 after everything is written.
 
 ## Deploy to Azure
 
@@ -138,6 +140,7 @@ Documentation:
 |---|---|---|
 | Train data | Deutsche Bahn (DB Timetables API) via [piebro/deutsche-bahn-data](https://huggingface.co/datasets/piebro/deutsche-bahn-data), aggregated by Gleisatlas. `pipeline/raw.py` reimplements the rules of that project's monthly-release parser (MIT) to read its raw responses | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Live data for today (optional) | DB Timetables API, called by `pipeline.live` with your own key, aggregated by Gleisatlas | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) per the product page, and the [DB API Marketplace](https://developers.deutschebahn.com/db-api-marketplace/apis/nutzungsbedingungen) terms of use apply |
+| Timetable of the planner | The free long-distance and regional feeds of [gtfs.de](https://gtfs.de), generated from the data of DELFI e.V., with the OpenStreetMap contributors named in the feeds' attributions, aggregated by Gleisatlas | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) per the feed pages |
 | Station coordinates and federal states | [Wikidata](https://www.wikidata.org) | CC0 |
 | State shapes on the Live situation map | [Natural Earth](https://www.naturalearthdata.com) admin-1 boundaries, simplified | Public domain |
 | Map tiles and style | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, [OpenMapTiles](https://openmaptiles.org), [OpenFreeMap](https://openfreemap.org) | OpenStreetMap data under ODbL, attribution on the map |
