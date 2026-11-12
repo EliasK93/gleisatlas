@@ -261,6 +261,27 @@ export const dayName = (d: number, short = false) =>
 export const addDays = (ymd: string, n: number) =>
   new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
+const shortDay = new Intl.DateTimeFormat(LOCALE, {
+  weekday: "short",
+  day: "numeric",
+  month: "numeric",
+  timeZone: "UTC",
+});
+/** "2026-11-13" → "Fr., 13.11." (en: "Fri 13/11"). */
+export const formatShortDay = (ymd: string) => shortDay.format(new Date(`${ymd}T00:00:00Z`));
+
+/** Minutes since a date's midnight as a clock time, rounded: "8:05", past midnight "0:10 (+1)". */
+export function formatMinutes(min: number) {
+  const m = Math.round(min);
+  const day = Math.floor(m / 1440);
+  const inDay = m - day * 1440;
+  const text = `${Math.floor(inDay / 60)}:${String(inDay % 60).padStart(2, "0")}`;
+  return day > 0 ? `${text} (+${day})` : text;
+}
+
+/** "HH:MM" as minutes since midnight. */
+export const minutesOf = (hhmm: string) => +hhmm.slice(0, 2) * 60 + +hhmm.slice(3, 5);
+
 /** "x von 10" for a share in whole percent: rounded down, so 96 % never reads "10 von 10". */
 export const tenths = (pct: number) => Math.floor(pct / 10);
 

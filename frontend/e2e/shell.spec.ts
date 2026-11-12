@@ -261,8 +261,8 @@ test.describe("mobile", { tag: "@phone" }, () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Mehr");
     const main = page.getByRole("main");
     await expect(main.getByText("Umstieg prüfen", { exact: true })).toBeVisible();
-    // Planen moved here from the tab bar; Live-Lage is built and has its own tab.
-    await expect(main.getByText("Planen", { exact: true })).toBeVisible();
+    // Verbindung planen moved here from the tab bar; Live-Lage is built and has its own tab.
+    await expect(main.getByText("Verbindung planen", { exact: true })).toBeVisible();
     await expect(main.getByText("Live-Lage")).toHaveCount(0);
     const note = main.getByTestId("data-note");
     await expect(note.getByText("Datenstand: Sept. 2026 · 5.219 Bahnhöfe")).toBeVisible();

@@ -306,6 +306,62 @@ export function DayField({
   );
 }
 
+/** A station picker that looks like a field: its label above, the station or "Bahnhof wählen". */
+export function StationField({
+  id,
+  label,
+  name,
+  onPick,
+}: {
+  id: string;
+  label: string;
+  name?: string;
+  onPick: (eva: string) => void;
+}) {
+  return (
+    <Picker
+      id={id}
+      scope="bahnhoefe"
+      onPick={onPick}
+      className="hit flex h-[52px] w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 text-left hover:border-text-3"
+    >
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-xs font-[550] text-text-2">{label}</span>
+        <span className={`truncate font-semibold ${name ? "" : "text-text-3"}`}>
+          {name ?? t("plan.pick")}
+        </span>
+      </span>
+    </Picker>
+  );
+}
+
+/** The transfer slack: every minute the API takes, 0 to 30. */
+const SLACKS = Array.from({ length: 31 }, (_, i) => i);
+
+/** The transfer slack as a native select, with its label above. */
+export function SlackField({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const id = useId();
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-xs font-[550] text-text-2">
+        {t("plan.slack")}
+      </label>
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => onChange(+e.target.value)}
+        className="h-11 cursor-pointer rounded-lg border border-border bg-surface px-2 md:h-[38px]"
+      >
+        {SLACKS.map((n) => (
+          <option key={n} value={n}>
+            {t("plan.slackValue", { n })}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 // Below the chip where anchor positioning exists (the anchor is named per picker in `style`);
 // elsewhere the default centred popover.
 const ANCHORED =

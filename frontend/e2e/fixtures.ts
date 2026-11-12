@@ -27,6 +27,10 @@ type Fahrplan = components["schemas"]["Fahrplan"];
 type Halt = components["schemas"]["Halt"];
 type Suche = components["schemas"]["Suche"];
 type SuchLinie = components["schemas"]["SuchLinie"];
+type Verbindungen = components["schemas"]["Verbindungen"];
+type Verbindung = components["schemas"]["Verbindung"];
+type Teilstrecke = components["schemas"]["Teilstrecke"];
+type Umstiegszeit = components["schemas"]["Umstiegszeit"];
 
 /** The dummies of frontend/.env.development, which only the dev server reads; the e2e build has none. */
 export const IMPRESSUM = {
@@ -38,7 +42,7 @@ export const IMPRESSUM = {
 
 // Routed by path, so a set VITE_API_URL can never send a test to a real server.
 const API_PATH =
-  /^\/(heatmap|datenstand|stationen|suche|karte|tageskarte|rankings|zeitverlauf|tagesverlauf|linie)(?:\/([^/]+)(\/statistik|\/linien)?)?$/;
+  /^\/(heatmap|datenstand|stationen|suche|karte|tageskarte|rankings|zeitverlauf|tagesverlauf|linie|verbindungen|umstiegszeit)(?:\/([^/]+)(\/statistik|\/linien)?)?$/;
 const CORS = { "access-control-allow-origin": "*" };
 
 /** Stand in for the OpenFreeMap styles (light and dark), so map tests never touch the network.
@@ -220,7 +224,18 @@ const DATENSTAND: Datenstand = {
   heute_stand: null,
   heute_stand_rest: null,
   live_tage: [],
+  plan_erster_tag: null,
+  plan_letzter_tag: null,
 };
+
+/** The planner's first feed day, a Thursday; the planner specs set the browser's clock to it. */
+export const PLAN_TODAY = "2026-11-12";
+/** /datenstand with the planner's files: the feed runs from PLAN_TODAY for 31 days. */
+export const datenstandPlan = (): Datenstand => ({
+  ...DATENSTAND,
+  plan_erster_tag: PLAN_TODAY,
+  plan_letzter_tag: "2026-12-12",
+});
 
 /** The collector's "today": a day after the last complete one, with 2026-10-01 between them. */
 export const TODAY = "2026-10-02";
@@ -929,11 +944,140 @@ function growRows(rows: Record<string, unknown>[], length: number): Record<strin
 
 /** What a `zeitverlauf` or `tagesverlauf` callback returns for an unknown selection (a 404). */
 export const NOT_FOUND = "not-found";
+/** What a `verbindungen` or `umstiegszeit` callback returns when the planner files are missing (a 503). */
+export const UNAVAILABLE = "unavailable";
+
+/** One train of a connection; the stations of the fixtures are Köln Hbf, Koblenz Hbf and Frankfurt (Main) Hbf. */
+const PLACES = {
+  K: ["8000207", "Köln Hbf"],
+  KO: ["8000206", "Koblenz Hbf"],
+  F: ["8000105", "Frankfurt (Main) Hbf"],
+} as const;
+const leg = (
+  linie: string,
+  von: keyof typeof PLACES,
+  ab: number,
+  nach: keyof typeof PLACES,
+  an: number,
+): Teilstrecke => ({
+  linie,
+  von_eva: PLACES[von][0],
+  von_name: PLACES[von][1],
+  ab,
+  nach_eva: PLACES[nach][0],
+  nach_name: PLACES[nach][1],
+  an,
+});
+/** A connection with history; `frist_anteil` follows from the median against the deadline. */
+const conn = (
+  teilstrecken: Teilstrecke[],
+  stats: Partial<Verbindung> & { n: number },
+): Verbindung => ({
+  ab: teilstrecken[0].ab,
+  an: teilstrecken.at(-1)!.an,
+  umstiege: teilstrecken.length - 1,
+  teilstrecken,
+  wenig_daten: stats.n < 15,
+  unabhaengig: false,
+  median: null,
+  p90: null,
+  ausfallrisiko: null,
+  puenktlich: null,
+  frist_anteil: null,
+  wechsel: [],
+  ...stats,
+});
+
+/**
+ * Köln Hbf to Frankfurt (Main) Hbf, minutes since midnight, by departure as the API sends them:
+ * RE 9 at 8:05 without history (n = 0); ICE 123 at 8:10 direct; RE 5 › RE 2 at 8:20 with a 6 min
+ * change at Koblenz that held on 71 % of the days; RB 26 at 8:30 with only 9 days; RE 8 › RE 2 at
+ * 8:40 estimated as independent from 12 days; "IC 55 / ICE 43" at 9:11, two feed trains that are
+ * one train in the data. `kategorien=regional` drops the long-distance rows, as the API does; a
+ * `frist` gives each row with history 95 % when its median is before it, else 40 %.
+ */
+export function verbindungenFixture(q: URLSearchParams): Verbindungen {
+  const all = [
+    conn([leg("RE 9", "K", 485, "F", 590)], { n: 0 }),
+    conn([leg("ICE 123", "K", 490, "F", 555)], {
+      n: 60,
+      median: 558.4,
+      p90: 571,
+      ausfallrisiko: 0.02,
+      puenktlich: 0.81,
+    }),
+    conn([leg("RE 5", "K", 500, "KO", 550), leg("RE 2", "KO", 556, "F", 640)], {
+      n: 40,
+      median: 645,
+      p90: 668,
+      ausfallrisiko: 0.03,
+      puenktlich: 0.7,
+      wechsel: [{ risiko: 0.29, p80: 9, p90: 10.4, p95: 14 }],
+    }),
+    conn([leg("RB 26", "K", 510, "F", 605)], {
+      n: 9,
+      median: 607,
+      p90: 615,
+      ausfallrisiko: 0,
+      puenktlich: 0.89,
+    }),
+    conn([leg("RE 8", "K", 520, "KO", 570), leg("RE 2", "KO", 585, "F", 660)], {
+      n: 12,
+      unabhaengig: true,
+      median: 663,
+      p90: 690,
+      ausfallrisiko: 0.05,
+      puenktlich: 0.6,
+      wechsel: [{ risiko: 0.12, p80: 5, p90: 8, p95: 12 }],
+    }),
+    conn([leg("IC 55 / ICE 43", "K", 551, "F", 651)], {
+      n: 50,
+      median: 655,
+      p90: 672,
+      ausfallrisiko: 0.04,
+      puenktlich: 0.76,
+    }),
+  ];
+  const fern = (v: Verbindung) => v.teilstrecken.some((t) => /^(ICE|IC|EC)\b/.test(t.linie));
+  const kategorien = q.getAll("kategorien");
+  const frist = q.get("frist");
+  const deadline = frist && +frist.slice(0, 2) * 60 + +frist.slice(3);
+  return {
+    datum: q.get("datum") ?? "",
+    stichprobe_von: "2026-07-15",
+    stichprobe_bis: "2026-11-11",
+    verbindungen: all
+      .filter((v) => kategorien.length !== 1 || (kategorien[0] === "fern") === fern(v))
+      .map((v) =>
+        deadline && v.median !== null
+          ? { ...v, frist_anteil: v.median < deadline ? 0.95 : 0.4 }
+          : v,
+      ),
+  };
+}
+
+export const EMPTY_VERBINDUNGEN: Verbindungen = {
+  datum: "",
+  stichprobe_von: null,
+  stichprobe_bis: null,
+  verbindungen: [],
+};
+
+/** The change times at a station: the slack plus 4.2, 6 and 9.5 min, over 48,210 arrivals. */
+export const umstiegszeitFixture = (bhf: string, umstiegMin: number): Umstiegszeit => ({
+  bhf,
+  umstieg_min: umstiegMin,
+  n: 48210,
+  p80: umstiegMin + 4.2,
+  p90: umstiegMin + 6,
+  p95: umstiegMin + 9.5,
+});
 
 /** Serves the API and the base map style from fixtures. `heatmap`, `karte`, `statistik`,
- * `rankings`, `rankingAbschnitte`, `rekorde`, `linien`, `zeitverlauf`, `tagesverlauf`, `tageskarte`, `linie`, `abschnitte` and
- * `fahrplan` return the body, or null for a server error; an unknown EVA is a 404, and so is
- * `NOT_FOUND` from `zeitverlauf`, `tagesverlauf`, `tageskarte`, `linie`, `abschnitte` or `fahrplan`, and `heatmap` for an unknown line.
+ * `rankings`, `rankingAbschnitte`, `rekorde`, `linien`, `zeitverlauf`, `tagesverlauf`, `tageskarte`, `linie`, `abschnitte`,
+ * `fahrplan`, `verbindungen` and `umstiegszeit` return the body, or null for a server error; an unknown EVA is a 404, and so is
+ * `NOT_FOUND` from `zeitverlauf`, `tagesverlauf`, `tageskarte`, `linie`, `abschnitte`, `fahrplan`, `verbindungen` or
+ * `umstiegszeit`, and `heatmap` for an unknown line; `UNAVAILABLE` is a 503.
  * Returns the list of requested API URLs.
  */
 export async function mockApi(
@@ -962,6 +1106,13 @@ export async function mockApi(
     minN: number,
   ) => AbschnittsRangliste | null = abschnitteRanglisteFixture,
   rekorde: (art: string, minN: number) => Rekorde | null = rekordeFixture,
+  verbindungen: (
+    q: URLSearchParams,
+  ) => Verbindungen | typeof NOT_FOUND | typeof UNAVAILABLE | null = verbindungenFixture,
+  umstiegszeit: (
+    bhf: string,
+    umstiegMin: number,
+  ) => Umstiegszeit | typeof NOT_FOUND | typeof UNAVAILABLE | null = umstiegszeitFixture,
 ): Promise<URL[]> {
   const requests: URL[] = [];
   await page.route("https://tiles.openfreemap.org/**", (route) =>
@@ -1020,6 +1171,10 @@ export async function mockApi(
       } else if (name === "suche") {
         const q = url.searchParams;
         body = sucheFixture(q.get("q") ?? "");
+      } else if (name === "verbindungen") body = verbindungen(url.searchParams);
+      else if (name === "umstiegszeit") {
+        const q = url.searchParams;
+        body = umstiegszeit(q.get("bhf") ?? "", Number(q.get("umstieg_min") ?? 5));
       } else if (eva) {
         body = STATIONS.find((s) => s.eva === eva) ?? null;
         if (body === null) return route.fulfill({ status: 404, headers: CORS, json: {} });
@@ -1032,9 +1187,43 @@ export async function mockApi(
         body = STATIONS.filter((s) => s.name.toLowerCase().includes(q));
       }
       if (body === NOT_FOUND) return route.fulfill({ status: 404, headers: CORS, json: {} });
+      if (body === UNAVAILABLE) return route.fulfill({ status: 503, headers: CORS, json: {} });
       if (body === null) return route.fulfill({ status: 500, headers: CORS, body: "" });
       return route.fulfill({ headers: CORS, json: body });
     },
   );
   return requests;
 }
+
+/** `mockApi` with the planner's arguments; the rest stay at their defaults. */
+export const mockPlanner = (
+  page: Page,
+  {
+    datenstand = datenstandPlan,
+    verbindungen,
+    umstiegszeit,
+  }: {
+    datenstand?: () => Datenstand;
+    verbindungen?: Parameters<typeof mockApi>[15];
+    umstiegszeit?: Parameters<typeof mockApi>[16];
+  } = {},
+) =>
+  mockApi(
+    page,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    datenstand,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    verbindungen,
+    umstiegszeit,
+  );

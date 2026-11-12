@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { clearParams, useSetParams } from "./useSetParams";
-import { api, must, useMonthPeriod, useStationLines } from "./api";
+import { api, must, useDatenstand, useMonthPeriod, useStationLines } from "./api";
 import { Filters } from "./Filters";
 import { t, type MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
@@ -20,10 +20,12 @@ import {
   MetricSwitch,
   MetricTiles,
   MiniBar,
+  PLANEN,
   Segmented,
   ShareButton,
   show,
   SoonTag,
+  UMSTIEG,
   ZEITVERLAUF,
   SlowHint,
   useHashScroll,
@@ -72,6 +74,8 @@ export default function StationPage() {
   };
   // Days in the URL round outward: this page asks for whole months.
   const m = useMonthPeriod(f);
+  // The planner's actions are links once the server has the timetable.
+  const planned = !!useDatenstand().data?.plan_letzter_tag;
   const q = useQuery({
     queryKey: ["statistik", eva, f.g, m.von, m.bis],
     queryFn: async () => {
@@ -149,8 +153,23 @@ export default function StationPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <ShareButton />
-          <SoonAction icon="route" label="map.fromHere" />
-          <SoonAction icon="xfer" label="station.transfers" />
+          {planned ? (
+            <>
+              <Link to={{ pathname: PLANEN, search: `start=${eva}` }} className="btn">
+                <Icon name="route" className="size-4" />
+                {t("map.fromHere")}
+              </Link>
+              <Link to={{ pathname: UMSTIEG, search: `bhf=${eva}` }} className="btn">
+                <Icon name="xfer" className="size-4" />
+                {t("station.transfers")}
+              </Link>
+            </>
+          ) : (
+            <>
+              <SoonAction icon="route" label="map.fromHere" />
+              <SoonAction icon="xfer" label="station.transfers" />
+            </>
+          )}
         </div>
       </div>
       <Filters noStation />

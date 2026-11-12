@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { t, tx } from "./i18n";
 import { Page, PageTitle } from "./ui";
+import { withoutPlanKeys } from "./urlKeys";
 
 export const IMPRESSUM = "/impressum";
 export const DATENSCHUTZ = "/datenschutz";
@@ -28,9 +29,9 @@ export function DatasetLink() {
 
 const SECTIONS = ["controller", "hosting", "logs", "map", "storage", "rights"] as const;
 
-/** The two legal links, shared by the sidebar and the footer. They keep the query string like the other shell links. */
+/** The two legal links, shared by the sidebar and the footer. They keep the query string like the other shell links, without the planner's keys. */
 export function LegalLinks({ className }: { className?: string }) {
-  const { search } = useLocation();
+  const search = withoutPlanKeys(useLocation().search);
   return (
     <div className={className}>
       <div className="flex flex-wrap gap-x-4">

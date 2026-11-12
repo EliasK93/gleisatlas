@@ -334,6 +334,8 @@ export const linePath = (id: string) => `/linie/${encodeURIComponent(id)}`;
 export const HEATMAP = "/muster/heatmap";
 export const RANKINGS = "/muster/rankings";
 export const ZEITVERLAUF = "/muster/zeitverlauf";
+export const PLANEN = "/planen";
+export const UMSTIEG = "/umstieg";
 
 /** Mobile switch between the pattern pages. */
 export function MusterSwitch() {

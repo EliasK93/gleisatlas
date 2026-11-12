@@ -26,22 +26,27 @@ import {
   PrivacyPage,
 } from "./LegalPages";
 import { formatPeriod, int } from "./metrics";
+import PlannerPage from "./PlannerPage";
 import { setLang, useTheme, type ThemePref } from "./prefs";
 import RankingsPage from "./RankingsPage";
 import StationPage from "./StationPage";
 import { GlobalSearch, useSearchShortcut } from "./StationSearch";
+import TransferPage from "./TransferPage";
 import {
   HEATMAP,
   LAGE,
   MAP,
   Page,
   PageTitle,
+  PLANEN,
   RANKINGS,
   Segmented,
   SoonTag,
   stationPath,
+  UMSTIEG,
   ZEITVERLAUF,
 } from "./ui";
+import { withoutPlanKeys } from "./urlKeys";
 import ZeitverlaufPage from "./ZeitverlaufPage";
 
 export default function App() {
@@ -58,6 +63,8 @@ export default function App() {
         <Route path={HEATMAP} element={<HeatmapPage />} />
         <Route path={RANKINGS} element={<RankingsPage />} />
         <Route path={ZEITVERLAUF} element={<ZeitverlaufPage />} />
+        <Route path={PLANEN} element={<PlannerPage />} />
+        <Route path={UMSTIEG} element={<TransferPage />} />
         <Route path="/mehr" element={<MorePage />} />
         <Route path={IMPRESSUM} element={<ImpressumPage />} />
         <Route path={DATENSCHUTZ} element={<PrivacyPage />} />
@@ -74,8 +81,8 @@ function Redirect({ to }: { to: string }) {
 }
 
 function Shell() {
-  // Links carry the query string, so filters persist across pages.
-  const { search } = useLocation();
+  // Links carry the query string, so filters persist across pages; the planner's own keys stay behind.
+  const search = withoutPlanKeys(useLocation().search);
   useSearchShortcut();
   // The maps are full-bleed and fill the viewport without a footer or page scroll.
   const onMap = useMatch(MAP) !== null;
@@ -115,8 +122,8 @@ function Shell() {
           <SideLink icon="list" label="nav.rankings" to={{ pathname: RANKINGS, search }} />
           <SideLink icon="trend" label="nav.timeline" to={{ pathname: ZEITVERLAUF, search }} />
           <Group label="nav.plan" />
-          <Soon icon="route" label="nav.connection" />
-          <Soon icon="xfer" label="nav.transfer" />
+          <PlanLink icon="route" label="nav.connection" to={PLANEN} />
+          <PlanLink icon="xfer" label="nav.transfer" to={UMSTIEG} />
           <Group label="nav.later" />
           <Soon icon="star" label="nav.saved" />
           <div className="mt-auto border-t border-border pt-3 text-[13px]">
@@ -180,6 +187,16 @@ function SideLink({ icon, label, to }: { icon: IconName; label: MessageKey; to: 
       <Icon name={icon} />
       {t(label)}
     </NavLink>
+  );
+}
+
+/** A planner page: a link once the server has the timetable (`plan_letzter_tag`), else "bald". */
+function PlanLink({ icon, label, to }: { icon: IconName; label: MessageKey; to: string }) {
+  const { data } = useDatenstand();
+  return data?.plan_letzter_tag ? (
+    <SideLink icon={icon} label={label} to={to} />
+  ) : (
+    <Soon icon={icon} label={label} />
   );
 }
 
@@ -289,9 +306,9 @@ function MorePage() {
     <Page>
       <PageTitle className="mb-3">{t("nav.more")}</PageTitle>
       <div className="card flex flex-col gap-0.5 p-2">
-        <Soon icon="xfer" label="nav.transfer" />
+        <PlanLink icon="xfer" label="nav.transfer" to={UMSTIEG} />
         <Soon icon="info" label="nav.method" />
-        <Soon icon="route" label="nav.plan" />
+        <PlanLink icon="route" label="nav.connection" to={PLANEN} />
         <Soon icon="star" label="nav.saved" />
       </div>
       <ThemeSwitch className="card mt-4" />
