@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from scripts import azure
-from scripts.azure import DATA_FILES, budget_start, narrow_csp
+from scripts.azure import DATA_FILES, PLANNER_FILES, UPLOAD_FILES, budget_start, narrow_csp
 
 WILDCARD = "https://*.swedencentral.azurecontainerapps.io"
 ORIGIN = "https://gleisatlas-api.example.swedencentral.azurecontainerapps.io"
@@ -58,8 +58,9 @@ def az_calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]
 
     monkeypatch.setattr(azure, "run", run)
     monkeypatch.setattr(azure, "ROOT", tmp_path)
+    monkeypatch.setattr(azure, "status", lambda url, method="GET": 404)  # an empty container
     (tmp_path / "data").mkdir()
-    for f in DATA_FILES:
+    for f in UPLOAD_FILES:
         (tmp_path / "data" / f"{f}.parquet").write_bytes(b"")
     return calls
 
@@ -68,13 +69,55 @@ def uploads(calls: list[list[str]]) -> list[str]:
     return [c[c.index("--name") + 1] for c in calls if c[1:4] == ["storage", "blob", "upload"]]
 
 
-def test_data_uploads_exactly_the_data_files_and_nothing_else(az_calls: list[list[str]]):
+def test_the_planner_files_are_the_replay_table_the_plan_tables_and_the_groups():
+    assert PLANNER_FILES == ("replay", "plan_fahrten", "plan_halte", "gruppen")
+    assert UPLOAD_FILES == DATA_FILES + PLANNER_FILES
+
+
+def test_data_uploads_exactly_the_data_files_and_the_planner_files_and_nothing_else(
+    az_calls: list[list[str]],
+):
     assert azure.main(["data"]) == 0
-    assert uploads(az_calls) == [f"{f}.parquet" for f in DATA_FILES]
+    assert uploads(az_calls) == [f"{f}.parquet" for f in UPLOAD_FILES]
+    assert {
+        "replay.parquet",
+        "plan_fahrten.parquet",
+        "plan_halte.parquet",
+        "gruppen.parquet",
+    } <= set(uploads(az_calls))
     for cmd in az_calls:
         assert cmd[0] == azure.AZ
         assert cmd[1:4] != ["deployment", "group", "create"]
         assert "staticwebapp" not in cmd
+
+
+def test_data_keeps_the_plan_tables_the_container_already_holds(
+    az_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+):
+    """The daily job rewrites them, so a local copy from yesterday must not replace today's."""
+    asked: list[tuple[str, str]] = []
+
+    def status(url: str, method: str = "GET") -> int:
+        asked.append((url, method))
+        return 200
+
+    monkeypatch.setattr(azure, "status", status)
+    assert azure.main(["data"]) == 0
+    assert uploads(az_calls) == [f"{f}.parquet" for f in (*DATA_FILES, "replay")]
+    base = "https://gleisatlasdata.blob.core.windows.net/data"
+    assert asked == [
+        (f"{base}/{f}.parquet", "HEAD") for f in ("plan_fahrten", "plan_halte", "gruppen")
+    ]
+
+
+def test_data_uploads_a_plan_table_the_container_lacks(
+    az_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        azure, "status", lambda url, method="GET": 200 if "plan_halte" not in url else 404
+    )
+    assert azure.main(["data"]) == 0
+    assert uploads(az_calls) == [f"{f}.parquet" for f in (*DATA_FILES, "replay", "plan_halte")]
 
 
 def test_data_leaves_the_collectors_files_alone(az_calls: list[list[str]], tmp_path: Path):
@@ -131,7 +174,7 @@ def deploy_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("GLEISATLAS_BUDGET_EMAIL", "budget@example.org")
     monkeypatch.setenv("GLEISATLAS_BUDGET_AMOUNT", "5")
     (tmp_path / "data").mkdir()
-    for f in DATA_FILES:
+    for f in UPLOAD_FILES:
         (tmp_path / "data" / f"{f}.parquet").write_bytes(b"")
     return calls, files
 
@@ -405,6 +448,18 @@ def test_data_stops_before_any_upload_when_a_file_is_missing(
         azure.main(["data"])
     assert stop.value.code == 1
     assert uploads(az_calls) == []
+
+
+@pytest.mark.parametrize("name", PLANNER_FILES)
+def test_data_stops_before_any_upload_when_a_planner_file_is_missing(
+    az_calls: list[list[str]], tmp_path: Path, capsys, name: str
+):
+    (tmp_path / "data" / f"{name}.parquet").unlink()
+    with pytest.raises(SystemExit) as stop:
+        azure.main(["data"])
+    assert stop.value.code == 1
+    assert uploads(az_calls) == []
+    assert f"data/{name}.parquet" in capsys.readouterr().out
 
 
 def test_the_key_check_asks_one_fchg_with_the_key_as_headers(monkeypatch):

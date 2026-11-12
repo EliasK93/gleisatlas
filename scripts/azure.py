@@ -50,6 +50,14 @@ PROVIDERS = (
     "Microsoft.Consumption",
 )
 DATA_FILES = tuple(Path(p).stem for p in api.DATA_FILES)  # the files the API downloads at start
+# The planner's files, which the API fetches on first use instead (350 MB more would slow every
+# cold start): the replay table, always uploaded from here, and the plan tables, which the daily
+# GTFS job rewrites: uploaded only for the first fill, never over the job's newer ones.
+PLAN_TABLES = tuple(
+    Path(p).stem for p in (api.PLAN_FAHRTEN_PATH, api.PLAN_HALTE_PATH, api.GRUPPEN_PATH)
+)
+PLANNER_FILES = (Path(api.REPLAY_PATH).stem, *PLAN_TABLES)
+UPLOAD_FILES = DATA_FILES + PLANNER_FILES
 DB_ENV = ("DB_CLIENT_ID", "DB_API_KEY")
 # shortcut: the committed CSP allows any Container App in the region, since the API's host differs
 # on every fresh deploy; `narrow_csp` tightens the built copy, a build uploaded without this script
@@ -255,14 +263,18 @@ def parameters_file(values: dict[str, str]) -> Iterator[list[str]]:
 
 def check_data() -> None:
     missing = [
-        f"data/{f}.parquet" for f in DATA_FILES if not (ROOT / "data" / f"{f}.parquet").exists()
+        f"data/{f}.parquet" for f in UPLOAD_FILES if not (ROOT / "data" / f"{f}.parquet").exists()
     ]
     if missing:
         die(f"missing data files: {', '.join(missing)} (build them with pipeline.update)")
 
 
 def upload_data(storage: str) -> None:
-    for f in DATA_FILES:
+    for f in UPLOAD_FILES:
+        url = f"https://{storage}.blob.core.windows.net/data/{f}.parquet"
+        if f in PLAN_TABLES and status(url, "HEAD") == 200:
+            print(f"  {f}.parquet: already in the container, kept (the daily job writes it)")
+            continue
         print(f"  {f}.parquet")
         run(
             [AZ, "storage", "blob", "upload", "--account-name", storage]

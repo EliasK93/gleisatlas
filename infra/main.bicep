@@ -174,8 +174,8 @@ resource api 'Microsoft.App/containerApps@2026-07-01' = if (!empty(image)) {
   }
 }
 
-// The collector (pipeline/live.py) every 15 minutes: its own identity may write to the data
-// container only (docs/deployment.md §3).
+// The collector (pipeline/live.py) every 15 minutes and the GTFS job (pipeline/gtfs.py) once a day
+// share one identity, which may write to the data container only (docs/deployment.md §3).
 resource jobIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = if (withJob) {
   name: 'gleisatlas-job'
   location: location
@@ -221,6 +221,44 @@ resource collector 'Microsoft.App/jobs@2026-07-01' = if (withJob) {
           env: [
             { name: 'DB_CLIENT_ID', secretRef: 'db-client-id' }
             { name: 'DB_API_KEY', secretRef: 'db-api-key' }
+            { name: 'DATA_URL', value: dataUrl }
+            { name: 'AZURE_CLIENT_ID', value: jobIdentity!.properties.clientId }
+            { name: 'POLARS_MAX_THREADS', value: '1' }
+          ]
+        }
+      ]
+    }
+  }
+}
+
+// The planner's timetable tables (pipeline/gtfs.py) once a day at 03:00 UTC (04:00 CET, 05:00 CEST): it
+// pulls the stations and the replay table from the container (about 360 MB), downloads the two
+// public gtfs.de feeds, builds the plan tables and writes them back, or keeps yesterday's when a
+// quality share fails. No secrets: the feeds are public.
+resource gtfsJob 'Microsoft.App/jobs@2026-07-01' = if (withJob) {
+  name: 'gleisatlas-gtfs'
+  location: location
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${jobIdentity.id}': {} }
+  }
+  dependsOn: [jobWrite] // the first execution writes blobs
+  properties: {
+    environmentId: environment.id
+    configuration: {
+      triggerType: 'Schedule'
+      scheduleTriggerConfig: { cronExpression: '0 3 * * *', parallelism: 1, replicaCompletionCount: 1 }
+      replicaTimeout: 900 // seconds: the download of the feeds and the replay table plus the build
+      replicaRetryLimit: 0 // a failed check or download is tomorrow's run to try again
+    }
+    template: {
+      containers: [
+        {
+          name: 'gtfs'
+          image: image
+          command: ['python', '-m', 'pipeline.gtfs']
+          resources: { cpu: json('0.5'), memory: '1Gi' } // measured on the real data: 12 s, peak about 505 MB
+          env: [
             { name: 'DATA_URL', value: dataUrl }
             { name: 'AZURE_CLIENT_ID', value: jobIdentity!.properties.clientId }
             { name: 'POLARS_MAX_THREADS', value: '1' }
