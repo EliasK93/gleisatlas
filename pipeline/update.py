@@ -45,7 +45,9 @@ from pipeline.aggregate import (
 )
 from pipeline.coords import OUT as COORDS
 from pipeline.coords import main as fetch_coords
-from pipeline.live import _write, large_evas
+from pipeline.gtfs import download as download_gtfs
+from pipeline.gtfs import update_gtfs
+from pipeline.live import large_evas, write_atomic
 from pipeline.raw import (
     REPO,
     RawSource,
@@ -88,10 +90,15 @@ DAYS_ROW_GROUP = 50_000
 # `day_gaps` is rewritten for every raw day on each update
 DAY_FILES = ("days", "hours", "day_hours", "runs")
 # `fahrten.parquet` (the trips of the Bildfahrplan) holds this many days, ending on the last day of
-# `tage.parquet`.
+# `tage.parquet`, and `replay.parquet` (the same stops for the planner's replay) REPLAY_DAYS.
 WINDOW_DAYS = 28
-# Rows per row group of `fahrten.parquet`: about the stops of one busy line on one day, so reading
-# a line and a day (the file is sorted by both) touches one or two groups of the thousand or so.
+REPLAY_DAYS = 120
+# Sort orders of the two trip files: by line for the Bildfahrplan, by station for the replay.
+FAHRTEN_ORDER = ("linie", "day", "trip", "num")
+REPLAY_ORDER = ("eva", "day", "trip", "num")
+# Rows per row group of the trip files: about the stops of one busy line on one day, so reading a
+# line and a day (`fahrten.parquet` is sorted by both) touches one or two groups of the thousand
+# or so; for `replay.parquet` it is the stops of a few stations.
 FAHRTEN_ROW_GROUP = 10_000
 # Files whose first `fchg` request lies this close after the previous file's last one are one run
 # (separate runs are at least about 5 minutes apart).
@@ -299,7 +306,7 @@ def update_rest(data_dir: Path, raw: RawSource, now: datetime, large: list[str])
     today = rows.sort("time", "id").lazy().filter(pl.col("arrival_planned_time").dt.date() == day)
     keep = pl.col("eva").is_in(sorted(answered & set(large)))
     rest = day_hours(today).filter(pl.col("hour") < cut, keep)
-    _write(
+    write_atomic(
         rest.with_columns(stand=pl.lit(stand, pl.Datetime("us", "UTC"))),
         data_dir / "heute_rest.parquet",
     )
@@ -328,9 +335,10 @@ def write_large(data_dir: Path) -> list[str]:
     return evas
 
 
-def combine(data_dir: Path) -> None:
+def combine(data_dir: Path, replay: bool = False) -> None:
     """Write the files the API reads from all complete month folders; the day tables (`days`,
-    `day_hours`, `tage`) also take the raw days after the last month.
+    `day_hours`, `tage`) also take the raw days after the last month. `replay` also writes the
+    planner's `replay.parquet`.
     shortcut: rewrites every file on every run, also when nothing is new; skip unchanged inputs if
     the run time starts to matter."""
     dirs = sorted(d for d in (data_dir / "months").glob("????-??") if _complete(d))
@@ -415,6 +423,11 @@ def combine(data_dir: Path) -> None:
     write_line_sections(data_dir, dirs, line_of, top_ends(all_ends, line_of))
     write_line_profiles(data_dir, dirs, line_of)
     write_trips(data_dir, [*dirs, *raw_dirs], line_of)
+    if replay:
+        # shortcut: the 120-day window is collected whole and copied by the dedupe, join and sort,
+        # about 15 GB at the peak (measured 14.5 GB for 56 M rows); revisit before building it in a
+        # container, by writing per month with a streaming sink or deriving fahrten from it.
+        write_trips(data_dir, [*dirs, *raw_dirs], line_of, "replay", REPLAY_DAYS, REPLAY_ORDER)
 
 
 def write_line_profiles(data_dir: Path, dirs: list[Path], line_of: pl.DataFrame) -> None:
@@ -442,15 +455,22 @@ def write_line_profiles(data_dir: Path, dirs: list[Path], line_of: pl.DataFrame)
     ).write_parquet(data_dir / "takt.parquet")
 
 
-def write_trips(data_dir: Path, folders: list[Path], line_of: pl.DataFrame) -> None:
-    """Write `fahrten.parquet`: the stops of the trips of the last WINDOW_DAYS days (ending on the
-    last day of `tage.parquet`), for the lines of `linien.parquet`, sorted by line, day, trip and
-    stop number. `folders` are the month folders, then the raw day folders; only those that reach
-    into the window are read, and of a stop in two places the first copy stays. A trip finds its
-    line by line name and the station of its first stop, like the sections. `line_of` is
-    (name, eva, linie)."""
+def write_trips(
+    data_dir: Path,
+    folders: list[Path],
+    line_of: pl.DataFrame,
+    name: str = "fahrten",
+    window_days: int = WINDOW_DAYS,
+    order: tuple[str, ...] = FAHRTEN_ORDER,
+) -> None:
+    """Write `<name>.parquet`: the stops of the trips of the last `window_days` days (ending on
+    the last day of `tage.parquet`), for the lines of `linien.parquet`, sorted by `order`.
+    `folders` are the month folders, then the raw day folders; only those that reach into the
+    window are read, and of a stop in two places the first copy stays. A trip finds its line by
+    line name and the station of its first stop, like the sections. `line_of` is (name, eva,
+    linie)."""
     last = pl.read_parquet(data_dir / "tage.parquet").select(pl.col("day").max()).item()
-    first = last - timedelta(days=WINDOW_DAYS - 1)
+    first = last - timedelta(days=window_days - 1)
     reached = [f / "runs.parquet" for f in folders if f.name[:7] >= f"{first:%Y-%m}"]
     known = pl.read_parquet(data_dir / "linien.parquet").select("linie")
     # The window is read first (the day filter is pushed into the scan), the rest runs on it: a
@@ -492,10 +512,10 @@ def write_trips(data_dir: Path, folders: list[Path], line_of: pl.DataFrame) -> N
         delay("departure_change_time", "departure_planned_time").alias("ab_delay"),
         "arrival_is_canceled",
         "departure_is_canceled",
-    ).sort("linie", "day", "trip", "num")
-    path = data_dir / "fahrten.parquet"
+    ).sort(*order)
+    path = data_dir / f"{name}.parquet"
     out.write_parquet(path, row_group_size=FAHRTEN_ROW_GROUP)
-    print(f"fahrten.parquet: {out.height} rows, {path.stat().st_size / 1e6:.1f} MB")
+    print(f"{path.name}: {out.height} rows, {path.stat().st_size / 1e6:.1f} MB")
 
 
 def write_line_sections(
@@ -534,9 +554,13 @@ def update(
     fetch: Callable[[str], Path],
     raw: RawSource | None = None,
     now: Callable[[], datetime] | None = None,
+    gtfs: Callable[[Path], dict[str, Path]] | None = None,
 ) -> None:
     """`now` (aware) enables the partial current day from `raw`, written last: its downloads
-    failing never keeps the complete days from being combined."""
+    failing never keeps the complete days from being combined. `gtfs` (given `data/gtfs`, returns
+    the feed files by name) enables the planner's tables: `replay.parquet` with the combine, the
+    timetable tables after the partial day. A failed download or an unreadable feed prints and
+    never stops the rest; a quality share below its threshold exits with 1 at the very end."""
     coords = data_dir / "coords.parquet"
     if not coords.exists():
         sys.exit(f"Missing {coords}: run `uv run python -m pipeline.coords` first")
@@ -548,9 +572,14 @@ def update(
         print(f"{month}: processed, {process(fetch(month), month, out)}")
     if raw:
         update_days(data_dir, raw)
-    combine(data_dir)
+    combine(data_dir, replay=gtfs is not None)
     if raw and now:
         update_rest(data_dir, raw, now(), large_evas(data_dir))
+    failed = update_gtfs(data_dir, gtfs, now() if now else datetime.now(UTC)) if gtfs else []
+    if failed:  # last, so a failed check never keeps the rest from being written
+        for line in failed:
+            print(line)
+        sys.exit(1)
 
 
 def remote_months() -> list[str]:
@@ -570,6 +599,7 @@ def main(argv: list[str]) -> None:
         lambda month: Path(download(month)),
         remote_source(),
         lambda: datetime.now(UTC),
+        download_gtfs,
     )
 
 

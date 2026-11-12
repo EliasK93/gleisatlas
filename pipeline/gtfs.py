@@ -1,0 +1,374 @@
+"""The planned timetable of the planner: the free long-distance and regional feeds of gtfs.de
+(CC BY 4.0, DELFI e.V.), read into `plan_fahrten.parquet` (the trips with their line, category and
+dates), `plan_halte.parquet` (their stops as our EVAs with planned minutes) and `gruppen.parquet`
+(the station group of every EVA)."""
+
+import shutil
+import urllib.request
+import zipfile
+from collections.abc import Callable, Mapping
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import NamedTuple
+
+import polars as pl
+
+from core.categories import FERN, category_expr, is_excluded_expr
+from core.periods import local_time
+from core.replay import match_legs
+from core.stopmap import map_stops, station_groups
+from pipeline.live import write_atomic
+
+FEEDS = {
+    "fv": "https://download.gtfs.de/germany/fv_free/latest.zip",
+    "rv": "https://download.gtfs.de/germany/rv_free/latest.zip",
+}
+USER_AGENT = "Gleisatlas/0.1 (https://github.com/EliasK93)"
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+FAHRTEN = "plan_fahrten.parquet"
+HALTE = "plan_halte.parquet"
+GRUPPEN = "gruppen.parquet"
+REPLAY = "replay.parquet"
+# The quality check: a refresh below one of these shares (percent) fails the update. Each is
+# 5 points under the value measured on the real data (84.5 % mapped, 84.0 % matched by station
+# group).
+MAPPED_MIN = 79.5
+MATCHED_MIN = 79.0
+
+STR = pl.String
+TABLES: dict[str, dict[str, pl.DataType | type[pl.DataType]]] = {
+    "routes.txt": {
+        "route_id": STR,
+        "route_short_name": STR,
+        "route_long_name": STR,
+        "route_type": pl.Int64,
+    },
+    "trips.txt": {"route_id": STR, "service_id": STR, "trip_id": STR},
+    "stop_times.txt": {
+        "trip_id": STR,
+        "arrival_time": STR,
+        "departure_time": STR,
+        "stop_id": STR,
+        "stop_sequence": pl.Int64,
+    },
+    "stops.txt": {
+        "stop_id": STR,
+        "stop_name": STR,
+        "stop_lat": pl.Float64,
+        "stop_lon": pl.Float64,
+        "parent_station": STR,
+    },
+    "calendar.txt": {
+        **dict.fromkeys(WEEKDAYS, pl.Int8),
+        "service_id": STR,
+        "start_date": STR,
+        "end_date": STR,
+    },
+    "calendar_dates.txt": {"service_id": STR, "exception_type": pl.Int8, "date": STR},
+}
+OPTIONAL = ("calendar.txt", "calendar_dates.txt")  # files a feed may lack
+OPTIONAL_COLUMNS = ("parent_station", "route_long_name", "route_short_name")
+
+
+class Plan(NamedTuple):
+    trips: pl.DataFrame
+    halte: pl.DataFrame
+    summary: str
+    mapped: float  # the share of the stop times that map to an EVA, in percent
+    gruppen: pl.DataFrame  # eva, gruppe: `core.stopmap.station_groups`
+
+
+class Match(NamedTuple):
+    share: float  # percent of `trips` found a week earlier in the replay table
+    trips: int  # the trips running on `day`, the first day of the feed
+    day: date
+
+
+def download(directory: Path, urls: Mapping[str, str] = FEEDS) -> dict[str, Path]:
+    """Fetch each feed to `directory/<name>.zip` via a temporary sibling, renamed only when the
+    file is a zip, so a failed or cut-off download keeps the file already there. Other files in
+    the directory stay. Raises OSError (a URL error, a timeout, or a file that is no zip)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    paths: dict[str, Path] = {}
+    for name, url in urls.items():
+        path, tmp = directory / f"{name}.zip", directory / f"{name}.zip.tmp"
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as resp, tmp.open("wb") as f:
+                shutil.copyfileobj(resp, f)
+            if not zipfile.is_zipfile(tmp):
+                raise OSError(f"{url} did not return a zip file")
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        paths[name] = path
+    return paths
+
+
+def _table(z: zipfile.ZipFile, name: str) -> pl.DataFrame:
+    """A file of the feed with the columns and types of TABLES. An optional file the feed lacks
+    reads as empty, an optional column as null; any other missing column raises."""
+    schema = TABLES[name]
+    if name in OPTIONAL and name not in z.namelist():
+        return pl.DataFrame(schema=schema)
+    data = z.read(name)
+    present = [c for c in schema if c in pl.read_csv(data, n_rows=0).columns]
+    df = pl.read_csv(data, columns=present, schema_overrides={c: schema[c] for c in present})
+    absent = [c for c in OPTIONAL_COLUMNS if c in schema and c not in present]
+    return df.with_columns(pl.lit(None, schema[c]).alias(c) for c in absent).select(list(schema))
+
+
+def _text(column: str) -> pl.Expr:
+    """The trimmed column, null when empty."""
+    trimmed = pl.col(column).str.strip_chars()
+    return pl.when(trimmed != "").then(trimmed)
+
+
+def _minutes(column: str) -> pl.Expr:
+    """Minutes since midnight of a "HH:MM:SS" time, which may pass 24:00:00."""
+    text = pl.col(column).str.strip_chars()
+    hours = text.str.extract(r"^(\d+):", 1).cast(pl.Int32)
+    return (hours * 60 + text.str.extract(r"^\d+:(\d+)", 1).cast(pl.Int32)).cast(pl.Int16)
+
+
+def _service_days(feed: Mapping[str, pl.DataFrame], today: date) -> pl.DataFrame:
+    """(service_id, tage): the dates from `today` to the feed's last day on which each service
+    runs, by its weekdays between start and end, plus the added and minus the removed dates."""
+    calendar, exceptions = feed["calendar.txt"], feed["calendar_dates.txt"]
+    calendar = calendar.with_columns(pl.col("start_date", "end_date").str.to_date("%Y%m%d"))
+    exceptions = exceptions.with_columns(pl.col("date").str.to_date("%Y%m%d"))
+    last: date | None = (
+        pl.concat([calendar.select(day="end_date"), exceptions.select(day="date")])
+        .select(pl.col("day").max())
+        .item()
+    )
+    empty = pl.DataFrame(schema={"service_id": STR, "tage": pl.List(pl.Date)})
+    if last is None or last < today:
+        return empty
+    horizon = pl.DataFrame({"date": pl.date_range(today, last, interval="1d", eager=True)})
+    horizon = horizon.with_columns(weekday=pl.col("date").dt.weekday().cast(pl.Int8))
+    weekly = (
+        calendar.unpivot(
+            on=WEEKDAYS, index=["service_id", "start_date", "end_date"], variable_name="name"
+        )
+        .filter(pl.col("value") == 1)
+        .with_columns(
+            weekday=pl.col("name").replace_strict(
+                {name: n for n, name in enumerate(WEEKDAYS, start=1)}, return_dtype=pl.Int8
+            )
+        )
+        .join(horizon, on="weekday")
+        .filter(pl.col("date").is_between(pl.col("start_date"), pl.col("end_date")))
+        .select("service_id", "date")
+    )
+    changes = exceptions.filter(pl.col("date").is_between(today, last))
+    added = changes.filter(pl.col("exception_type") == 1).select("service_id", "date")
+    removed = changes.filter(pl.col("exception_type") == 2).select("service_id", "date")
+    return (
+        pl.concat([weekly, added])
+        .unique()
+        .join(removed, on=["service_id", "date"], how="anti")
+        .sort("service_id", "date")
+        .group_by("service_id", maintain_order=True)
+        .agg(tage=pl.col("date"))
+    )
+
+
+class Feed(NamedTuple):
+    trips: pl.DataFrame  # trip_id, linie, kategorie, tage
+    times: pl.DataFrame  # trip_id, stop_id, stop_sequence, an, ab
+    stops: pl.DataFrame
+
+
+def _read_feed(name: str, path: Path, today: date) -> Feed:
+    """The rail trips of a feed that run from `today` on, their stop times and the stops. The IDs
+    carry the feed's name: stop and trip IDs are only unique within a feed."""
+    with zipfile.ZipFile(path) as z:
+        feed = {table: _table(z, table) for table in TABLES}
+    prefix = f"{name}:"
+
+    def namespaced(*columns: str) -> list[pl.Expr]:
+        return [(pl.lit(prefix) + pl.col(c)).alias(c) for c in columns]
+
+    linie = pl.col("linie")
+    leading = linie.str.extract(r"^[A-Za-z]+", 0).fill_null("")
+    routes = (
+        feed["routes.txt"]
+        .with_columns(
+            linie=pl.coalesce(_text("route_short_name"), _text("route_long_name")).fill_null("")
+        )
+        .with_columns(
+            # the regional feed files EC, TGV and Nightjet under names like "27" or "90N"
+            kategorie=pl.when(linie.str.contains(r"^\d+N?$"))
+            .then(pl.lit(FERN))
+            .otherwise(category_expr(leading)),
+            bus=is_excluded_expr(leading),
+        )
+        .filter((pl.col("route_type") == 2) | pl.col("route_type").is_between(100, 117))
+        .filter(~pl.col("bus"))
+        .select("route_id", "linie", "kategorie")
+    )
+    trips = (
+        feed["trips.txt"]
+        .join(routes, on="route_id")
+        .join(_service_days(feed, today), on="service_id")
+        .with_columns(namespaced("trip_id"))
+        .select("trip_id", "linie", "kategorie", "tage")
+    )
+    times = (
+        feed["stop_times.txt"]
+        .with_columns(namespaced("trip_id"))
+        .join(trips.select("trip_id"), on="trip_id", how="semi")
+        .with_columns(arrival=_minutes("arrival_time"), departure=_minutes("departure_time"))
+        .select(
+            "trip_id",
+            *namespaced("stop_id"),
+            "stop_sequence",
+            an=pl.coalesce("arrival", "departure"),
+            ab=pl.coalesce("departure", "arrival"),
+        )
+    )
+    stops = feed["stops.txt"].with_columns(namespaced("stop_id", "parent_station"))
+    return Feed(trips, times, stops)
+
+
+def read_plan(feeds: Mapping[str, Path], stations: pl.DataFrame, today: date) -> Plan:
+    """The two plan tables and the group table from the feed files (name to zip) and our stations
+    (eva, name, lat, lon), for the dates from `today` on, and the summary line.
+
+    A trip is a rail trip (no bus route) with at least one date and two stops that map to an EVA;
+    `fahrt` numbers them densely from 0 in the order of the feed's name and trip ID. Its stops
+    are those that map, ordered by planned time (the stop numbers can run out of order), `an` is
+    null at the first and `ab` at the last of them. A stop with neither time is left out, a stop
+    with one of the two has it as both."""
+    parts = [_read_feed(name, path, today) for name, path in feeds.items()]
+    trips = pl.concat(p.trips for p in parts)
+    times = pl.concat(p.times for p in parts)
+    stops = pl.concat(p.stops for p in parts)
+    # The stops the trips use and their parents, whose names count for the mapping.
+    used = stops.join(times.select("stop_id").unique(), on="stop_id", how="semi")
+    wanted = pl.concat(
+        [used.select("stop_id"), used.select(stop_id="parent_station").drop_nulls()]
+    ).unique()
+    mapped = map_stops(stops.join(wanted, on="stop_id", how="semi"), stations)
+    # linked by their group, the mapped EVAs carry the parent stations into the table
+    gruppen = station_groups(stations, mapped.select(link="gruppe", eva="eva"))
+
+    joined = times.join(mapped, on="stop_id")
+    stop_times = joined.filter(pl.col("an").is_not_null())
+    kept = (
+        stop_times.group_by("trip_id")
+        .len()
+        .filter(pl.col("len") >= 2)
+        .select("trip_id")
+        .sort("trip_id")
+        .with_row_index("fahrt")
+        .with_columns(pl.col("fahrt").cast(pl.Int32))
+    )
+    plan_trips = (
+        trips.join(kept, on="trip_id").sort("fahrt").select("fahrt", "linie", "kategorie", "tage")
+    )
+    first = pl.int_range(pl.len()).over("fahrt") == 0
+    last = pl.int_range(pl.len()).over("fahrt") == pl.len().over("fahrt") - 1
+    halte = (
+        stop_times.join(kept, on="trip_id")
+        .sort("fahrt", "an", "stop_sequence")
+        .select(
+            "fahrt",
+            "eva",
+            "gruppe",
+            an=pl.when(~first).then(pl.col("an")),
+            ab=pl.when(~last).then(pl.col("ab")),
+        )
+        .cast({"an": pl.Int16, "ab": pl.Int16})
+    )
+    share = 100 * joined.height / times.height if times.height else 0.0
+    tage = plan_trips["tage"].explode().drop_nulls()
+    dates = "none" if tage.is_empty() else f"{tage.min()} to {tage.max()}"
+    summary = (
+        f"gtfs: {share:.1f} % of {times.height} stop times mapped, {plan_trips.height} trips, "
+        f"dates {dates}"
+    )
+    return Plan(plan_trips, halte, summary, share, gruppen)
+
+
+def build(
+    feeds: Mapping[str, Path], stations: pl.DataFrame, today: date
+) -> tuple[pl.DataFrame, pl.DataFrame, str]:
+    """`read_plan` without the mapped share: the trip table, the stop table and the summary."""
+    plan = read_plan(feeds, stations, today)
+    return plan.trips, plan.halte, plan.summary
+
+
+def matched_share(plan: Plan, replay: Path) -> Match | None:
+    """The share of the plan's trips running on the first day of the feed that the replay table
+    holds on the same weekday a week earlier, by the leg rule of `core.replay.match_legs` with
+    the plan's group table. A trip's leg is its first mapped stop's `ab` to its last mapped
+    stop's `an`. None without trips or without the replay table."""
+    trips, gruppen = plan.trips, plan.gruppen
+    if trips.is_empty() or not replay.exists():
+        return None
+    first: date = trips.select(pl.col("tage").list.min().min()).item()
+    running = trips.filter(pl.col("tage").list.contains(first)).select("fahrt")
+    legs = (  # halte is in time order per trip, and its gruppe is that of the group table
+        plan.halte.group_by("fahrt", maintain_order=True)
+        .agg(
+            ab_eva=pl.col("gruppe").first(),
+            ab=pl.col("ab").first(),
+            an_eva=pl.col("gruppe").last(),
+            an=pl.col("an").last(),
+        )
+        .join(running, on="fahrt")
+        .rename({"fahrt": "key"})
+    )
+    groups = pl.concat([legs["ab_eva"], legs["an_eva"]]).unique().implode()
+    evas = gruppen.filter(pl.col("gruppe").is_in(groups))["eva"].to_list()
+    rows = (
+        pl.scan_parquet(replay)
+        .filter((pl.col("day") == first - timedelta(days=7)) & pl.col("eva").is_in(evas))
+        .select("eva", "day", "trip", "ab_plan", "an_plan")
+        .collect()
+    )
+    return Match(100 * match_legs(legs, rows, gruppen).height / legs.height, legs.height, first)
+
+
+def update_gtfs(
+    data_dir: Path, fetch: Callable[[Path], dict[str, Path]], now: datetime
+) -> list[str]:
+    """Download the feeds with `fetch` (given `data/gtfs`, returns name to zip file), write the
+    plan tables for the Berlin date of `now` on and the group table, and print the summary with
+    both shares. Returns
+    the `GTFS check FAILED` lines for a share below its threshold, for the caller to print and
+    exit on after the rest of the update. A failed download, or a feed that cannot be read,
+    prints and leaves the tables of the last run as they are."""
+    try:
+        feeds = fetch(data_dir / "gtfs")
+    except Exception as error:  # also a cut-off download, which is not an OSError
+        print(f"gtfs: download failed ({error}), the plan tables stay as they were")
+        return []
+    try:
+        stations = pl.read_parquet(
+            data_dir / "stations.parquet", columns=["eva", "name", "lat", "lon"]
+        )
+        plan = read_plan(feeds, stations, local_time(now).date())
+        match = matched_share(plan, data_dir / REPLAY)
+    except Exception as error:  # a feed that changed shape must not stop the rest of the update
+        print(f"gtfs: skipped ({type(error).__name__}: {error}), the plan tables stay as they were")
+        return []
+    write_atomic(plan.trips, data_dir / FAHRTEN)
+    write_atomic(plan.halte, data_dir / HALTE)
+    write_atomic(plan.gruppen, data_dir / GRUPPEN)
+    line = plan.summary
+    if match:
+        line += (
+            f", {match.share:.1f} % of {match.trips} trips on {match.day} matched a week earlier"
+        )
+    print(line)
+    failed = [("mapped", plan.mapped, MAPPED_MIN)]
+    if match:
+        failed.append(("matched", match.share, MATCHED_MIN))
+    return [
+        f"GTFS check FAILED: {name} share {share:.1f} below {minimum:.1f}"
+        for name, share, minimum in failed
+        if share < minimum
+    ]

@@ -69,7 +69,7 @@ def large_evas(data_dir: Path) -> list[str]:
     return pl.read_parquet(path)["eva"].to_list() if path.exists() else []
 
 
-def _write(df: pl.DataFrame, path: Path) -> None:
+def write_atomic(df: pl.DataFrame, path: Path) -> None:
     """Write to a temporary sibling, then rename: no reader and no later run sees half a file."""
     tmp = path.with_name(f"{path.name}.tmp")
     df.write_parquet(tmp)
@@ -114,7 +114,7 @@ def _runs(path: Path) -> list[datetime]:
 
 def _add_run(path: Path, t0: datetime) -> None:
     """Record a run that got changes in a runs.parquet."""
-    _write(pl.DataFrame({"t0": [*_runs(path), _naive(t0)]}, schema={"t0": pl.Datetime}), path)
+    write_atomic(pl.DataFrame({"t0": [*_runs(path), _naive(t0)]}, schema={"t0": pl.Datetime}), path)
 
 
 def _finalize(
@@ -148,7 +148,7 @@ def _finalize(
         old = pl.read_parquet(path) if path.exists() else new.clear()
         oldest = day - timedelta(days=KEEP_DAYS)
         out = pl.concat([old.filter(pl.col("day") != day, pl.col("day") >= oldest), new])
-        _write(out.sort("day", "hour", "eva", "gruppe", "bucket", nulls_last=True), path)
+        write_atomic(out.sort("day", "hour", "eva", "gruppe", "bucket", nulls_last=True), path)
         note = f", kept {day}: {len(ready)} stations"
     (state / FINAL).write_bytes(b"")
     return note
@@ -230,9 +230,9 @@ def run(
         else:
             slices.add((eva, h))
 
-    _write(frame(plan, PLAN_COLUMNS), state / "plan.parquet")
-    _write(frame(fchg, FCHG_COLUMNS), state / "fchg.parquet")
-    _write(
+    write_atomic(frame(plan, PLAN_COLUMNS), state / "plan.parquet")
+    write_atomic(frame(fchg, FCHG_COLUMNS), state / "fchg.parquet")
+    write_atomic(
         pl.DataFrame(sorted(slices), schema={"eva": pl.String, "hour": pl.Int8}, orient="row"),
         slices_path,
     )
@@ -240,8 +240,8 @@ def run(
     if fresh:  # a run without any answered changes covers nothing, so it is not a run of the day
         _add_run(state / "runs.parquet", t0)
     if folding:
-        _write(frame(plan_before, PLAN_COLUMNS), before / "plan.parquet")
-        _write(frame(fchg_before, FCHG_COLUMNS), before / "fchg.parquet")
+        write_atomic(frame(plan_before, PLAN_COLUMNS), before / "plan.parquet")
+        write_atomic(frame(fchg_before, FCHG_COLUMNS), before / "fchg.parquet")
         if fresh:  # the run covers yesterday's last hour too: it counts in its gap check
             _add_run(before / "runs.parquet", t0)
         # A run cut short (throttled, deadline) may lack stations' changes: the next one finalizes.
@@ -254,7 +254,7 @@ def run(
     today = rows.lazy().filter(pl.col("arrival_planned_time").dt.date() == day)
     heute = day_hours(today).filter(pl.col("hour") < hour, pl.col("eva").is_in(ready))
     stand = pl.lit(t0, pl.Datetime("us", "UTC"))
-    _write(heute.with_columns(stand=stand), data_dir / "heute.parquet")
+    write_atomic(heute.with_columns(stand=stand), data_dir / "heute.parquet")
     return (
         f"{day} before {hour:02d}:00: {made} requests ({failed} failed, {empty} empty),"
         f" {len(ready)} of {len(evas)} stations{stop}{note}"

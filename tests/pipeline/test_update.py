@@ -1,6 +1,6 @@
 import shutil
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from datetime import datetime as dt
 from pathlib import Path
 
@@ -11,6 +11,7 @@ from core.periods import full_coverage_start, large_stations
 from pipeline.raw import RawSource
 from pipeline.update import day_complete, main, update
 from tests.conftest import complete
+from tests.pipeline.test_gtfs import FV, RV, zipped
 from tests.pipeline.test_raw import Response, at, fchg_stop, plan_stop, write_raw, xml
 
 # (eva, station name, train_type, line_number, train_number, ride id, planned arrival, destination)
@@ -1137,3 +1138,174 @@ def test_main_fetches_the_coordinates_only_when_the_file_is_missing(tmp_path, mo
     monkeypatch.setattr("pipeline.update.update", lambda *args: calls.append("update"))
     main([])
     assert calls == (["update"] if exists else ["coords", "update"])
+
+
+def fake_gtfs(directory: Path) -> dict[str, Path]:
+    directory.mkdir(exist_ok=True)
+    return {"fv": zipped(directory / "fv.zip", FV), "rv": zipped(directory / "rv.zip", RV)}
+
+
+def with_planner(data_dir: Path, paths: dict[str, Path]) -> None:
+    """The update with the planner's step, which is what writes the replay table."""
+    now = dt(2026, 11, 12, 10, 0, tzinfo=UTC)
+    update(data_dir, lambda: list(paths), lambda month: paths[month], None, lambda: now, fake_gtfs)
+
+
+REPLAY_ORDER = ["eva", "day", "trip", "num"]
+
+
+def test_combine_writes_the_replay_table_of_the_last_120_days_sorted_by_station(
+    data_dir, tmp_path, capsys
+):
+    every_day = [date(2026, 6, 1) + timedelta(days=i) for i in range(122)]  # to 30 September
+    paths = {m: tmp_path / f"{m}.parquet" for m in ["2026-06", "2026-07", "2026-08", "2026-09"]}
+    for month, path in paths.items():
+        daily_trips([d for d in every_day if f"{d:%Y-%m}" == month]).write_parquet(path)
+    with_planner(data_dir, paths)
+    replay = pl.read_parquet(data_dir / "replay.parquet")
+    # the last day of tage.parquet is 30 September: the 120 days 3 June to 30 September
+    assert replay.columns == FAHRTEN_COLUMNS
+    assert replay["day"].min() == date(2026, 6, 3)
+    assert replay["day"].max() == date(2026, 9, 30)
+    assert replay["day"].n_unique() == 120
+    assert replay.equals(replay.sort(REPLAY_ORDER))
+    assert replay["eva"].to_list() == ["1"] * 120 + ["2"] * 120
+    assert f"replay.parquet: {replay.height} rows" in capsys.readouterr().out
+    # the trip table keeps its 28 days and its sort
+    fahrten = pl.read_parquet(data_dir / "fahrten.parquet")
+    assert fahrten["day"].n_unique() == 28
+    assert fahrten.equals(fahrten.sort("linie", "day", "trip", "num"))
+
+
+def test_the_replay_table_has_the_schema_and_the_cleaning_of_the_trip_table(data_dir, tmp_path):
+    first = pl.col("eva") == "1"
+    planned = pl.col("arrival_planned_time")
+    one = daily_trips([date(2026, 9, 30)]).with_columns(
+        departure_planned_time=planned,
+        departure_change_time=pl.when(first).then(planned + pl.duration(minutes=40000)),
+        arrival_is_canceled=~first,
+        arrival_change_time=pl.when(first)
+        .then(planned)
+        .otherwise(planned + pl.duration(minutes=7)),
+    )
+    path = tmp_path / "sep.parquet"
+    one.write_parquet(path)
+    with_planner(data_dir, {"2026-09": path})
+    fahrten = pl.read_parquet(data_dir / "fahrten.parquet")
+    replay = pl.read_parquet(data_dir / "replay.parquet")
+    assert replay.schema == fahrten.schema
+    assert replay.height > 0
+    assert replay.sort(REPLAY_ORDER).equals(fahrten.sort(REPLAY_ORDER))
+    assert replay.select("num", "ab_delay").sort("num").rows() == [(1, None), (2, None)]
+
+
+def test_the_gtfs_step_follows_combine_and_reads_our_stations(data_dir, fetch, capsys):
+    # stations 1 and 2 have positions here, at the stops 10 and 11 of the long-distance feed
+    pl.DataFrame(
+        {"ibnr": ["1", "2"], "lat": [50.0, 51.0], "lon": [7.0, 8.0], "land": ["NW", "NW"]}
+    ).write_parquet(data_dir / "coords.parquet")
+    now = dt(2026, 11, 12, 10, 0, tzinfo=UTC)
+    update(data_dir, lambda: ["2026-09", "2026-10"], fetch, None, lambda: now, fake_gtfs)
+    assert pl.read_parquet(data_dir / "plan_fahrten.parquet")["linie"].to_list() == [
+        "ICE 10",
+        "RE 9",
+    ]
+    assert pl.read_parquet(data_dir / "plan_halte.parquet")["eva"].unique().sort().to_list() == [
+        "1",
+        "2",
+    ]
+    assert "gtfs: " in capsys.readouterr().out
+    assert (data_dir / "gtfs" / "fv.zip").exists()
+
+
+def test_without_the_gtfs_download_the_planner_step_is_skipped(data_dir, fetch):
+    run(data_dir, fetch)
+    assert not (data_dir / "replay.parquet").exists()
+    assert not (data_dir / "plan_fahrten.parquet").exists()
+    assert not (data_dir / "gtfs").exists()
+
+
+def test_a_failed_gtfs_download_prints_and_the_partial_day_is_still_written(
+    tmp_path, coords, capsys
+):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    coords.write_parquet(data_dir / "coords.parquet")
+    sep = tmp_path / "sep.parquet"
+    src(SEP).write_parquet(sep)
+    now = dt(2026, 10, 2, 10, 0, tzinfo=UTC)
+
+    def offline(_: Path) -> dict[str, Path]:
+        raise OSError("offline")
+
+    raw = FakeRaw(tmp_path, OCT_DAYS).source()
+    update(data_dir, lambda: ["2026-09"], lambda _: sep, raw, lambda: now, offline)
+    assert "gtfs: download failed (offline)" in capsys.readouterr().out
+    assert (data_dir / "aggregate.parquet").exists()
+    assert (data_dir / "heute_rest.parquet").exists()
+    assert not (data_dir / "plan_fahrten.parquet").exists()
+
+
+@pytest.fixture(autouse=True)
+def loose_gtfs_thresholds(monkeypatch):
+    """The mini stations map almost nothing: only the tests of the check set real thresholds."""
+    monkeypatch.setattr("pipeline.gtfs.MAPPED_MIN", 0.0)
+    monkeypatch.setattr("pipeline.gtfs.MATCHED_MIN", 0.0)
+
+
+def partial_day_setup(tmp_path: Path, coords: pl.DataFrame) -> tuple[Path, Path, FakeRaw]:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    coords.write_parquet(data_dir / "coords.parquet")
+    sep = tmp_path / "sep.parquet"
+    src(SEP).write_parquet(sep)
+    return data_dir, sep, FakeRaw(tmp_path, OCT_DAYS)
+
+
+def test_the_gtfs_step_runs_after_the_partial_day(tmp_path, coords):
+    data_dir, sep, raw = partial_day_setup(tmp_path, coords)
+    now = dt(2026, 10, 2, 10, 0, tzinfo=UTC)
+    seen: list[bool] = []
+
+    def look(directory: Path) -> dict[str, Path]:
+        seen.append((data_dir / "heute_rest.parquet").exists())
+        return fake_gtfs(directory)
+
+    update(data_dir, lambda: ["2026-09"], lambda _: sep, raw.source(), lambda: now, look)
+    assert seen == [True]
+
+
+def test_a_feed_that_cannot_be_read_skips_the_step_and_the_update_goes_on(tmp_path, coords, capsys):
+    data_dir, sep, raw = partial_day_setup(tmp_path, coords)
+    now = dt(2026, 10, 2, 10, 0, tzinfo=UTC)
+
+    def broken(directory: Path) -> dict[str, Path]:
+        directory.mkdir(exist_ok=True)
+        return {"fv": zipped(directory / "fv.zip", FV | {"routes.txt": "route_id\nr1\n"})}
+
+    update(data_dir, lambda: ["2026-09"], lambda _: sep, raw.source(), lambda: now, broken)
+    assert "gtfs: skipped (ColumnNotFoundError" in capsys.readouterr().out
+    assert (data_dir / "heute_rest.parquet").exists()
+    assert not (data_dir / "plan_fahrten.parquet").exists()
+
+
+def test_a_share_below_its_threshold_exits_non_zero_after_everything_is_written(
+    tmp_path, coords, capsys, monkeypatch
+):
+    data_dir, sep, raw = partial_day_setup(tmp_path, coords)
+    now = dt(2026, 10, 2, 10, 0, tzinfo=UTC)
+    monkeypatch.setattr("pipeline.gtfs.MAPPED_MIN", 100.0)
+    with pytest.raises(SystemExit) as stop:
+        update(data_dir, lambda: ["2026-09"], lambda _: sep, raw.source(), lambda: now, fake_gtfs)
+    assert stop.value.code == 1
+    out = capsys.readouterr().out
+    assert out.rstrip().splitlines()[-1].startswith("GTFS check FAILED: mapped share")
+    assert (data_dir / "heute_rest.parquet").exists()
+    assert (data_dir / "plan_fahrten.parquet").exists()
+
+
+def test_shares_above_their_thresholds_do_not_exit(tmp_path, coords, capsys):
+    data_dir, sep, raw = partial_day_setup(tmp_path, coords)
+    now = dt(2026, 10, 2, 10, 0, tzinfo=UTC)
+    update(data_dir, lambda: ["2026-09"], lambda _: sep, raw.source(), lambda: now, fake_gtfs)
+    assert "FAILED" not in capsys.readouterr().out
