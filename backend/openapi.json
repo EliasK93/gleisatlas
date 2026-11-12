@@ -1308,7 +1308,7 @@
   "/verbindungen": {
    "get": {
     "summary": "Verbindungen",
-    "description": "The connections whose departure from `von` (`bezug=ab`) or arrival at `nach` (`bezug=an`)\nlies in [zeit, zeit + fenster] on `datum`, each with its statistics over the past days of the\ndate's day type. `von` and `nach` stand for their whole station groups.",
+    "description": "The connections whose departure from `von` (`bezug=ab`) or arrival at `nach` (`bezug=an`)\nlies in [zeit, zeit + fenster] on `datum`, each with its statistics over the past days of the\ndate's day type. `von` and `nach` stand for their whole station groups. Connections that\nmatched the same past trains on every day are one row, and its legs name every feed train.",
     "operationId": "getVerbindungen",
     "parameters": [
      {
@@ -1782,6 +1782,28 @@
       },
       "type": "array",
       "title": "Live Tage"
+     },
+     "plan_erster_tag": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plan Erster Tag"
+     },
+     "plan_letzter_tag": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plan Letzter Tag"
      }
     },
     "type": "object",
@@ -1797,7 +1819,9 @@
      "heute",
      "heute_stand",
      "heute_stand_rest",
-     "live_tage"
+     "live_tage",
+     "plan_erster_tag",
+     "plan_letzter_tag"
     ],
     "title": "Datenstand"
    },

@@ -328,12 +328,17 @@ class Datenstand(BaseModel):
     # ISO days the collector kept after letzter_tag and before today (Europe/Berlin), ascending:
     # /tageskarte serves them like complete days
     live_tage: list[str]
+    # ISO days of the first and last date any planner train runs; None without the plan files
+    plan_erster_tag: str | None
+    plan_letzter_tag: str | None
 
 
 class Teilstrecke(BaseModel):
     """One train of a connection; times are planned, in minutes since the date's midnight."""
 
-    linie: str  # as in the timetable feed, e.g. "RE1", "ICE" or "27" (an EC)
+    # as in the timetable feed, e.g. "RE1", "ICE" or "27" (an EC); "IC 55 / ICE 43" when the feed
+    # lists several trains that are the same train in our data
+    linie: str
     von_eva: str
     von_name: str
     ab: int

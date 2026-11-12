@@ -310,7 +310,8 @@ export interface paths {
          * Verbindungen
          * @description The connections whose departure from `von` (`bezug=ab`) or arrival at `nach` (`bezug=an`)
          *     lies in [zeit, zeit + fenster] on `datum`, each with its statistics over the past days of the
-         *     date's day type. `von` and `nach` stand for their whole station groups.
+         *     date's day type. `von` and `nach` stand for their whole station groups. Connections that
+         *     matched the same past trains on every day are one row, and its legs name every feed train.
          */
         get: operations["getVerbindungen"];
         put?: never;
@@ -430,6 +431,10 @@ export interface components {
             heute_stand_rest: string | null;
             /** Live Tage */
             live_tage: string[];
+            /** Plan Erster Tag */
+            plan_erster_tag: string | null;
+            /** Plan Letzter Tag */
+            plan_letzter_tag: string | null;
         };
         /** Day */
         Day: {

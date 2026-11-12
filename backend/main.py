@@ -67,11 +67,11 @@ from backend.models import (
     Zeitverlauf,
 )
 from core.categories import FERN, REGIONAL
-from core.connections import find_connections
+from core.connections import Connection, find_connections
 from core.normal import FLOORS, deviation_class, normal, reference_days
 from core.periods import full_coverage_start, local_time, timetable_changes
 from core.rankings import Metric, counted, higher_is_better, rank
-from core.replay import replay
+from core.replay import ReplayStats, replay
 from core.replay import umstiegszeit as station_transfer
 from core.search import line_hits, norm
 from core.stations import LAND_CODES
@@ -103,16 +103,18 @@ LARGE_PATH = os.environ.get("LARGE_PATH", "data/large.parquet")
 FAHRTEN_PATH = os.environ.get("FAHRTEN_PATH", "data/fahrten.parquet")
 # the planner: the timetable of the coming weeks (plan_fahrten, plan_halte; pipeline.gtfs) and the
 # last 120 days of stop rows (replay, sorted by eva); the routes read them lazily
-# shortcut: not in DATA_FILES, so the deployed API answers 503 on the planner routes until the
-# data is uploaded; add them with the planner UI milestone.
 PLAN_FAHRTEN_PATH = os.environ.get("PLAN_FAHRTEN_PATH", "data/plan_fahrten.parquet")
 PLAN_HALTE_PATH = os.environ.get("PLAN_HALTE_PATH", "data/plan_halte.parquet")
+# shortcut: on Azure only the PO's upload refreshes the replay table, so its 120-day sample ends at
+# the last upload; build it in a container once that fits in memory (docs/planner.md §8)
 REPLAY_PATH = os.environ.get("REPLAY_PATH", "data/replay.parquet")
 # every station EVA with its station group (pipeline.gtfs)
 GRUPPEN_PATH = os.environ.get("GRUPPEN_PATH", "data/gruppen.parquet")
 # see backend/fetch.py. These are downloaded at start. The files of the collector (HEUTE_PATH,
-# LIVE_TAGE_PATH) change while the API runs: fetch.refresh_live keeps them current, and
-# HEUTE_REST_PATH (piebro's raw data, written by pipeline.update) is never downloaded.
+# LIVE_TAGE_PATH) and the planner's small ones (plan_fahrten, plan_halte, gruppen) are optional and
+# change while the API runs: fetch.refresh_live keeps them current. replay.parquet (350 MB) is
+# fetched by the planner routes on first use, so no page's cold start pays for it. HEUTE_REST_PATH
+# (piebro's raw data, written by pipeline.update) is never downloaded.
 DATA_FILES = (
     AGG_PATH,
     STATIONS_PATH,
@@ -346,9 +348,15 @@ def live_tage() -> tuple[date, ...]:
     return tuple(sorted(d for d in kept if last < d < today))
 
 
+def optional_files() -> tuple[str, ...]:
+    """The files that may be missing and change while the API runs: the collector's and the
+    planner's small ones."""
+    return (HEUTE_PATH, LIVE_TAGE_PATH, PLAN_FAHRTEN_PATH, PLAN_HALTE_PATH, GRUPPEN_PATH)
+
+
 def refresh() -> None:
-    """Fetch the collector's files again when the blob changed (no-op without DATA_URL)."""
-    fetch.refresh_live((HEUTE_PATH, LIVE_TAGE_PATH))
+    """Fetch the optional files again when the blob changed (no-op without DATA_URL)."""
+    fetch.refresh_live(optional_files())
 
 
 def coverage_start() -> str | None:
@@ -1644,6 +1652,13 @@ def datenstand() -> Datenstand:
     last_year, last_month = int(last[:4]), int(last[5:])
     live, rest = today_sources()
     today = live or rest
+    try:
+        plan_first, plan_last = _plan_range(*files_of(PLAN_FAHRTEN_PATH)[0])
+    except FileNotFoundError:
+        plan_first = plan_last = None
+    except pl.exceptions.PolarsError as e:  # a damaged plan file must not take every page down
+        log.info("plan dates unreadable: %s: %s", os.path.basename(PLAN_FAHRTEN_PATH), e)
+        plan_first = plan_last = None
     return Datenstand(
         monate=df["month"].to_list(),
         bahnhoefe=named_stations().height,
@@ -1669,6 +1684,8 @@ def datenstand() -> Datenstand:
         heute_stand=live.stand.isoformat() if live else None,
         heute_stand_rest=rest.stand.isoformat() if rest else None,
         live_tage=[d.isoformat() for d in live_tage()],
+        plan_erster_tag=plan_first.isoformat() if plan_first else None,
+        plan_letzter_tag=plan_last.isoformat() if plan_last else None,
     )
 
 
@@ -1717,11 +1734,20 @@ class Plan(NamedTuple):
 
 
 @lru_cache(maxsize=1)
+def _plan_range(path: str, mtime: int) -> tuple[date | None, date | None]:
+    """The first and last date any trip of plan_fahrten runs, read from its `tage` column alone;
+    the mtime is part of the key, so the daily replaced file is never served stale."""
+    days = pl.col("tage").explode()
+    return collect(pl.scan_parquet(path).select(days.min().alias("a"), days.max().alias("b"))).row(
+        0
+    )
+
+
+@lru_cache(maxsize=1)
 def _plan(files: tuple[tuple[str, int], ...]) -> Plan:
     """The two plan tables (about 7 MB); the mtimes are the cache key."""
     fahrten, halte = (collect(pl.scan_parquet(path)) for path, _ in files)
-    first: date | None = fahrten.select(pl.col("tage").explode().min()).item()
-    last: date | None = fahrten.select(pl.col("tage").explode().max()).item()
+    first, last = _plan_range(*files[0])
     return Plan(fahrten, halte, first, last)
 
 
@@ -1740,6 +1766,13 @@ def _gruppen(files: tuple[tuple[str, int], ...]) -> Gruppen:
     for eva, g in gruppe.items():
         members.setdefault(g, []).append(eva)
     return Gruppen(table, gruppe, members)
+
+
+def refresh_planner() -> None:
+    """Bring the planner files up to date before a planner route reads them: the small ones as
+    every route does, and replay.parquet, which the first call after a start waits for."""
+    refresh()
+    fetch.refresh_big(REPLAY_PATH)
 
 
 def require(*paths: str) -> None:
@@ -1785,6 +1818,28 @@ def minutes(hhmm: str) -> int:
     return int(hours) * 60 + int(mins)
 
 
+def same_trains(
+    found: list[Connection], stats: list[ReplayStats]
+) -> list[tuple[Connection, ReplayStats, list[list[str]]]]:
+    """(connection, statistics, the feed lines of each leg) with the connections that matched the
+    same past trips on every day, between the same minutes, merged into the first one, in its
+    order. Rows without history (n = 0) stay separate."""
+    rows: list[tuple[Connection, ReplayStats, list[list[str]]]] = []
+    at: dict[tuple[object, ...], int] = {}
+    for c, s in zip(found, stats, strict=True):
+        lines = [[leg.linie] for leg in c.legs]
+        key = (s.trips, tuple((leg.ab, leg.an) for leg in c.legs))
+        if s.n == 0:
+            rows.append((c, s, lines))
+        elif key in at:
+            for names, leg in zip(rows[at[key]][2], c.legs, strict=True):
+                names.append(leg.linie)
+        else:
+            at[key] = len(rows)
+            rows.append((c, s, lines))
+    return rows
+
+
 @app.get("/verbindungen", response_model=Verbindungen, operation_id="getVerbindungen")
 def verbindungen(
     von: Annotated[str, Query(pattern=DIGITS)],
@@ -1800,7 +1855,9 @@ def verbindungen(
 ) -> Verbindungen:
     """The connections whose departure from `von` (`bezug=ab`) or arrival at `nach` (`bezug=an`)
     lies in [zeit, zeit + fenster] on `datum`, each with its statistics over the past days of the
-    date's day type. `von` and `nach` stand for their whole station groups."""
+    date's day type. `von` and `nach` stand for their whole station groups. Connections that
+    matched the same past trains on every day are one row, and its legs name every feed train."""
+    refresh_planner()
     require(PLAN_FAHRTEN_PATH, PLAN_HALTE_PATH, REPLAY_PATH, GRUPPEN_PATH)
     plan = _plan(files_of(PLAN_FAHRTEN_PATH, PLAN_HALTE_PATH))
     gruppen = _gruppen(files_of(GRUPPEN_PATH))
@@ -1835,12 +1892,15 @@ def verbindungen(
         datum,
         gruppen.table,
         umstieg_min=umstieg_min,
+        # shortcut: a deadline after midnight counts on the date's own morning; read one before the
+        # window start as the next day if night trips need deadlines
         frist=minutes(frist) if frist else None,
     )
     names = dict(
         named_stations().filter(pl.col("eva").is_in(sorted(evas))).select("eva", "name").iter_rows()
     )
     days = [d for s in stats for d in (s.first_day, s.last_day) if d]
+    rows = same_trains(found, stats)
     return Verbindungen(
         datum=datum,
         stichprobe_von=min(days, default=None),
@@ -1852,7 +1912,7 @@ def verbindungen(
                 umstiege=c.umstiege,
                 teilstrecken=[
                     Teilstrecke(
-                        linie=leg.linie,
+                        linie=" / ".join(dict.fromkeys(feed)),
                         von_eva=leg.ab_eva,
                         von_name=names.get(leg.ab_eva, leg.ab_eva),
                         ab=leg.ab,
@@ -1860,7 +1920,7 @@ def verbindungen(
                         nach_name=names.get(leg.an_eva, leg.an_eva),
                         an=leg.an,
                     )
-                    for leg in c.legs
+                    for leg, feed in zip(c.legs, lines, strict=True)
                 ],
                 n=s.n,
                 wenig_daten=s.wenig_daten,
@@ -1874,7 +1934,7 @@ def verbindungen(
                     Umstieg(risiko=t.risk, p80=t.p80, p90=t.p90, p95=t.p95) for t in s.transfers
                 ],
             )
-            for c, s in zip(found, stats, strict=True)
+            for c, s, lines in rows
         ],
     )
 
@@ -1886,6 +1946,7 @@ def umstiegszeit(
 ) -> Umstiegszeit:
     """The change time at a station that would have sufficed on 80, 90 and 95 % of the arrivals
     of the last 120 days."""
+    refresh_planner()
     require(REPLAY_PATH, GRUPPEN_PATH)
     gruppen = _gruppen(files_of(GRUPPEN_PATH))
     found = station_transfer(replay_rows(gruppen, [bhf]), bhf, gruppen.table, umstieg_min)

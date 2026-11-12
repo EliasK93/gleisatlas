@@ -5,6 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import main
+from core.connections import Connection, Leg
+from core.replay import ReplayStats
 
 # Mini timetable for Monday 2026-11-16 (the plan covers the 16th and 17th). A "1000" and C "3000"
 # are single stops; B is a station group of the EVAs "2000" and "2001". Trains (fahrt, minutes of
@@ -299,3 +301,123 @@ def test_a_station_without_arrivals_or_a_bad_request_is_answered_with_404_or_422
     planner: TestClient, params, status
 ):
     assert planner.get("/umstiegszeit", params=params).status_code == status
+
+
+TWIN_TRIPS = [(0, "IC 55"), (1, "ICE 43")]  # both A 09:11 -> C 10:21 in the feed
+
+
+@pytest.fixture
+def twin_planner(tmp_path, monkeypatch):
+    """A feed that lists IC 55 and ICE 43 as two trains over the same stops and minutes; the
+    returned function writes the past (replay rows) and gives the client."""
+
+    def build(history_rows: list[tuple]) -> TestClient:
+        pl.DataFrame({"eva": [A, C], "name": ["Alpha", "Gamma"]}).write_parquet(
+            tmp_path / "stations.parquet"
+        )
+        pl.DataFrame(
+            {
+                "fahrt": [t[0] for t in TWIN_TRIPS],
+                "linie": [t[1] for t in TWIN_TRIPS],
+                "kategorie": ["fern"] * 2,
+                "tage": [[date(2026, 11, 16)]] * 2,
+            },
+            schema_overrides={"fahrt": pl.Int32},
+        ).write_parquet(tmp_path / "plan_fahrten.parquet")
+        pl.DataFrame(
+            [
+                (t[0], eva, eva, an, ab)
+                for t in TWIN_TRIPS
+                for eva, an, ab in ((A, None, 551), (C, 621, None))
+            ],
+            schema={
+                "fahrt": pl.Int32,
+                "eva": pl.String,
+                "gruppe": pl.String,
+                "an": pl.Int16,
+                "ab": pl.Int16,
+            },
+            orient="row",
+        ).write_parquet(tmp_path / "plan_halte.parquet")
+        pl.DataFrame({"eva": [A, C, D], "gruppe": [A, C, D]}).write_parquet(
+            tmp_path / "gruppen.parquet"
+        )
+        rows = history_rows or ride(MONDAYS[0], "x", "RE9:D", D, D, (300, 0), (310, 0))
+        pl.DataFrame(rows, schema=ROW_COLUMNS, orient="row").sort("eva").write_parquet(
+            tmp_path / "replay.parquet"
+        )
+        for name, file in (
+            ("STATIONS_PATH", "stations"),
+            ("PLAN_FAHRTEN_PATH", "plan_fahrten"),
+            ("PLAN_HALTE_PATH", "plan_halte"),
+            ("REPLAY_PATH", "replay"),
+            ("GRUPPEN_PATH", "gruppen"),
+        ):
+            monkeypatch.setattr(main, name, str(tmp_path / f"{file}.parquet"))
+        return TestClient(main.app)
+
+    return build
+
+
+def twin_history(*, with_ic: bool) -> list[tuple]:
+    """15 Mondays at A 09:11 -> C 10:21: ICE 204 always 5 late, IC 2441 (when it ran) on time."""
+    rows: list[tuple] = []
+    for i, day in enumerate(MONDAYS):
+        rows += ride(day, f"ice-{i}", "ICE 204:X", A, C, (551, 0), (621, 5))
+        if with_ic:
+            rows += ride(day, f"ic-{i}", "IC 2441:Y", A, C, (551, 0), (621, 0))
+    return rows
+
+
+def test_two_feed_trains_that_are_two_trains_in_the_data_are_two_rows_with_their_own_history(
+    twin_planner,
+):
+    client = twin_planner(twin_history(with_ic=True))
+    ic, ice = verbindungen(client, zeit="09:00")["verbindungen"]
+    assert [t["linie"] for c in (ic, ice) for t in c["teilstrecken"]] == ["IC 55", "ICE 43"]
+    assert (ic["n"], ic["median"]) == (15, 621.0)
+    assert (ice["n"], ice["median"]) == (15, 626.0)
+
+
+def test_two_feed_trains_that_are_one_train_in_the_data_are_one_row_with_both_lines(twin_planner):
+    client = twin_planner(twin_history(with_ic=False))
+    body = verbindungen(client, zeit="09:00")
+    [row] = body["verbindungen"]
+    assert [t["linie"] for t in row["teilstrecken"]] == ["IC 55 / ICE 43"]
+    assert (row["ab"], row["an"], row["n"], row["median"]) == (551, 621, 15, 626.0)
+
+
+def test_rows_without_history_are_never_merged(twin_planner):
+    client = twin_planner([])  # nothing recorded at A or C
+    rows = verbindungen(client, zeit="09:00")["verbindungen"]
+    assert [(t["linie"], c["n"]) for c in rows for t in c["teilstrecken"]] == [
+        ("IC 55", 0),
+        ("ICE 43", 0),
+    ]
+
+
+def test_trains_that_merge_keep_their_order_and_name_every_train_once(twin_planner):
+    # a third feed train with the first one's name merges too, but its name is listed once
+    client = twin_planner(twin_history(with_ic=False))
+    plan = pl.read_parquet(main.PLAN_FAHRTEN_PATH)
+    halte = pl.read_parquet(main.PLAN_HALTE_PATH)
+    extra = plan.head(1).with_columns(fahrt=pl.lit(2, pl.Int32), linie=pl.lit("ICE 43"))
+    more = halte.filter(pl.col("fahrt") == 0).with_columns(fahrt=pl.lit(2, pl.Int32))
+    pl.concat([plan, extra]).write_parquet(main.PLAN_FAHRTEN_PATH)
+    pl.concat([halte, more]).write_parquet(main.PLAN_HALTE_PATH)
+    [row] = verbindungen(client, zeit="09:00")["verbindungen"]
+    assert [t["linie"] for t in row["teilstrecken"]] == ["IC 55 / ICE 43"]
+
+
+def test_connections_over_the_same_trips_but_other_transfer_minutes_are_not_merged():
+    def stats(trips) -> ReplayStats:
+        return ReplayStats(15, False, False, None, None, 600.0, 603.0, 0.0, 1.0, None, (), trips)
+
+    def connection(an: int) -> Connection:
+        return Connection(legs=(Leg(0, "IC 55", A, 551, C, an),))
+
+    same = ((MONDAYS[0], "x"),)
+    rows = main.same_trains(
+        [connection(621), connection(621), connection(625)], [stats((same,))] * 3
+    )
+    assert [len(r[2][0]) for r in rows] == [2, 1]

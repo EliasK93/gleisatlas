@@ -111,6 +111,10 @@ def client(
     monkeypatch.setattr(main, "HEUTE_PATH", str(tmp_path / "missing-heute.parquet"))
     monkeypatch.setattr(main, "HEUTE_REST_PATH", str(tmp_path / "missing-heute-rest.parquet"))
     monkeypatch.setattr(main, "LIVE_TAGE_PATH", str(tmp_path / "missing-live-tage.parquet"))
+    monkeypatch.setattr(main, "PLAN_FAHRTEN_PATH", str(tmp_path / "missing-plan.parquet"))
+    monkeypatch.setattr(main, "PLAN_HALTE_PATH", str(tmp_path / "missing-halte.parquet"))
+    monkeypatch.setattr(main, "GRUPPEN_PATH", str(tmp_path / "missing-gruppen.parquet"))
+    monkeypatch.setattr(main, "REPLAY_PATH", str(tmp_path / "missing-replay.parquet"))
     monkeypatch.delenv("DATA_URL", raising=False)  # no refresh of the live files
     write_monate(tmp_path / "monate.parquet", monkeypatch, [("2026-09", 0, 2), ("2026-10", 3, 2)])
     return TestClient(main.app)

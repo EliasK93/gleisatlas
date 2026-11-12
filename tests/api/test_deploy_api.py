@@ -1,11 +1,15 @@
 import importlib
+import io
 import logging
 import math
 import os
+import time
+from datetime import date
 from email.utils import formatdate, parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from threading import Thread
+from threading import Event, Thread
 
+import polars as pl
 import pytest
 from fastapi.testclient import TestClient
 
@@ -102,6 +106,13 @@ def test_the_log_file_gets_timestamped_lines_and_is_detached_again(monkeypatch, 
 
 
 DATA_NAMES = ("a.parquet", "b.parquet", "c.parquet", "d.parquet", "e.parquet")
+# the planner's optional files: the small ones are kept current, the replay table is fetched on use
+PLAN_NAMES = {
+    "PLAN_FAHRTEN_PATH": "plan_fahrten.parquet",
+    "PLAN_HALTE_PATH": "plan_halte.parquet",
+    "GRUPPEN_PATH": "gruppen.parquet",
+    "REPLAY_PATH": "replay.parquet",
+}
 
 
 @pytest.fixture
@@ -116,6 +127,8 @@ def remote(tmp_path, monkeypatch):
     # the live files are optional: this source has none, and a real data/ is never touched
     monkeypatch.setattr(main, "HEUTE_PATH", str(tmp_path / "data" / "heute.parquet"))
     monkeypatch.setattr(main, "LIVE_TAGE_PATH", str(tmp_path / "data" / "live_tage.parquet"))
+    for name in PLAN_NAMES:
+        monkeypatch.setattr(main, name, str(tmp_path / "data" / PLAN_NAMES[name]))
     return src.as_uri() + "/", targets
 
 
@@ -175,6 +188,8 @@ def test_every_file_the_day_views_need_is_downloaded():
     assert {"abschnitte.parquet", "linienweg.parquet"} <= names  # the line page
     assert "fahrten.parquet" in names  # its Bildfahrplan
     assert not names & {"heute.parquet", "live_tage.parquet", "heute_rest.parquet"}
+    # the planner's files would slow every cold start: they are fetched apart
+    assert not names & set(PLAN_NAMES.values())
 
 
 HEUTE, LIVE_TAGE = "heute.parquet", "live_tage.parquet"
@@ -243,8 +258,11 @@ def blob(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATA_FILES", ())
     monkeypatch.setattr(main, "HEUTE_PATH", store.paths()[0])
     monkeypatch.setattr(main, "LIVE_TAGE_PATH", store.paths()[1])
+    for name in PLAN_NAMES:
+        monkeypatch.setattr(main, name, str(store.data / PLAN_NAMES[name]))
     monkeypatch.setattr(fetch, "_clock", lambda: store.clock[0])
     monkeypatch.setattr(fetch, "_checked", -math.inf)
+    monkeypatch.setattr(fetch, "_big_checked", -math.inf)
     yield store
     server.shutdown()
     server.server_close()
@@ -358,4 +376,198 @@ def test_both_routes_refresh_the_live_files(client: TestClient, monkeypatch):
     monkeypatch.setattr(fetch, "refresh_live", lambda paths: asked.append(tuple(paths)))
     client.get("/datenstand")
     client.get("/tageskarte", params={"tag": "2026-09-07"})
-    assert asked == [(main.HEUTE_PATH, main.LIVE_TAGE_PATH)] * 2
+    assert asked == [main.optional_files()] * 2
+    assert main.optional_files() == (
+        main.HEUTE_PATH,
+        main.LIVE_TAGE_PATH,
+        main.PLAN_FAHRTEN_PATH,
+        main.PLAN_HALTE_PATH,
+        main.GRUPPEN_PATH,
+    )
+
+
+SMALL = ("plan_fahrten.parquet", "plan_halte.parquet", "gruppen.parquet")
+REPLAY = "replay.parquet"
+
+
+def test_the_small_planner_files_are_optional_files_and_the_replay_table_waits_for_its_use(blob):
+    for name in (*SMALL, REPLAY):
+        blob.put(name, name.encode() * 5)
+    fetch.main()
+    assert sorted(p.name for p in blob.data.iterdir()) == sorted(SMALL)
+    assert REPLAY not in blob.names()
+    assert open(main.PLAN_HALTE_PATH, "rb").read() == b"plan_halte.parquet" * 5
+
+
+def test_a_planner_file_missing_from_the_blob_at_start_is_no_failure(blob):
+    fetch.main()  # no SystemExit: the job may not have written the plan yet
+    assert not blob.data.exists() or not list(blob.data.iterdir())
+
+
+def test_the_small_planner_files_follow_the_blob_with_the_live_files(blob):
+    for name in SMALL:
+        blob.put(name, b"first")
+    fetch.main()
+    blob.requests.clear()
+    blob.clock[0] += 61
+    blob.put("plan_fahrten.parquet", b"second!", STAMP + 900)
+    del blob.files["gruppen.parquet"]
+    fetch.refresh_live(main.optional_files())
+    assert open(main.PLAN_FAHRTEN_PATH, "rb").read() == b"second!"
+    assert open(main.PLAN_HALTE_PATH, "rb").read() == b"first"  # a 304
+    assert not os.path.exists(main.GRUPPEN_PATH)  # gone from the blob: gone here
+    assert sorted(blob.names()) == sorted([HEUTE, LIVE_TAGE, *SMALL])
+
+
+def test_the_replay_table_is_downloaded_on_first_use_and_checked_at_most_once_a_minute(blob):
+    blob.put(REPLAY, b"r" * 300)
+    fetch.refresh_big(main.REPLAY_PATH)
+    assert open(main.REPLAY_PATH, "rb").read() == b"r" * 300
+    assert os.stat(main.REPLAY_PATH).st_mtime == STAMP
+    fetch.refresh_big(main.REPLAY_PATH)
+    blob.clock[0] += 59
+    fetch.refresh_big(main.REPLAY_PATH)
+    assert blob.names() == [REPLAY]
+    blob.clock[0] += 1
+    fetch.refresh_big(main.REPLAY_PATH)  # unchanged: a 304
+    blob.put(REPLAY, b"s" * 400, STAMP + 900)
+    blob.clock[0] += 60
+    fetch.refresh_big(main.REPLAY_PATH)
+    assert open(main.REPLAY_PATH, "rb").read() == b"s" * 400
+    assert blob.names() == [REPLAY] * 3
+    assert parsedate_to_datetime(blob.requests[1][1] or "").timestamp() == STAMP  # conditional
+
+
+def test_a_second_request_waits_for_the_replay_download_in_progress(blob, monkeypatch):
+    blob.put(REPLAY, b"r" * 300)
+    real, started = fetch._sync, Event()
+
+    def slow(base: str, path: str) -> None:
+        started.set()
+        time.sleep(0.3)
+        real(base, path)
+
+    monkeypatch.setattr(fetch, "_sync", slow)
+    ready: list[bool] = []
+
+    def request() -> None:
+        fetch.refresh_big(main.REPLAY_PATH)
+        ready.append(os.path.exists(main.REPLAY_PATH))  # what the route would read next
+
+    first = Thread(target=request)
+    first.start()
+    started.wait(5)
+    second = Thread(target=request)
+    second.start()
+    first.join(5)
+    second.join(5)
+    assert ready == [True, True]
+    assert blob.names() == [REPLAY]
+
+
+def test_a_replay_table_already_here_is_never_waited_for(blob):
+    os.makedirs(blob.data)
+    (blob.data / REPLAY).write_bytes(b"old")
+    blob.put(REPLAY, b"new!!", STAMP + 900)
+    request = Thread(target=lambda: fetch.refresh_big(main.REPLAY_PATH), daemon=True)
+    with fetch._big_lock:  # another request is checking right now
+        request.start()
+        request.join(2)
+        assert not request.is_alive()
+    assert blob.requests == []
+
+
+def test_a_replay_table_missing_from_the_blob_stays_missing_and_is_asked_again_a_minute_later(blob):
+    fetch.refresh_big(main.REPLAY_PATH)
+    fetch.refresh_big(main.REPLAY_PATH)
+    assert blob.names() == [REPLAY]
+    assert not os.path.exists(main.REPLAY_PATH)
+    blob.clock[0] += 60
+    blob.put(REPLAY, b"r" * 10)
+    fetch.refresh_big(main.REPLAY_PATH)
+    assert open(main.REPLAY_PATH, "rb").read() == b"r" * 10
+
+
+def test_a_failed_replay_download_is_logged_and_leaves_no_file(
+    blob, caplog: pytest.LogCaptureFixture
+):
+    blob.put(REPLAY, b"r" * 300)
+    blob.truncated.add(REPLAY)
+    with caplog.at_level(logging.INFO, logger="gleisatlas"):
+        fetch.refresh_big(main.REPLAY_PATH)
+    assert [REPLAY in r.getMessage() for r in caplog.records if r.name == "gleisatlas"] == [True]
+    assert list(blob.data.iterdir()) == []
+
+
+def test_without_a_data_url_the_replay_table_is_not_fetched(blob, monkeypatch):
+    monkeypatch.delenv("DATA_URL")
+    fetch.refresh_big(main.REPLAY_PATH)
+    assert blob.requests == []
+
+
+def test_the_planner_routes_refresh_the_small_files_and_fetch_the_replay_table(
+    client: TestClient, monkeypatch, tmp_path
+):
+    for name in PLAN_NAMES:
+        monkeypatch.setattr(main, name, str(tmp_path / "missing" / PLAN_NAMES[name]))
+    calls: list[tuple[str, object]] = []
+    monkeypatch.setattr(fetch, "refresh_live", lambda paths: calls.append(("live", tuple(paths))))
+    monkeypatch.setattr(fetch, "refresh_big", lambda path: calls.append(("big", path)))
+    query = {"von": "1000", "nach": "3000", "datum": "2026-11-16", "zeit": "08:00"}
+    assert client.get("/verbindungen", params=query).status_code == 503  # still nothing there
+    assert client.get("/umstiegszeit", params={"bhf": "1000"}).status_code == 503
+    assert calls == [("live", main.optional_files()), ("big", main.REPLAY_PATH)] * 2
+
+
+def parquet(frame: pl.DataFrame) -> bytes:
+    buffer = io.BytesIO()
+    frame.write_parquet(buffer)
+    return buffer.getvalue()
+
+
+def test_the_first_planner_request_after_a_start_waits_for_the_download_instead_of_503(blob):
+    station = "4000"
+    stop = {  # one arrival, 7 minutes late
+        "linie": "RE9:D",
+        "day": date(2026, 11, 9),
+        "trip": "d",
+        "eva": station,
+        "an_plan": 300,
+        "an_delay": 7,
+        "ab_plan": None,
+        "ab_delay": None,
+        "arrival_is_canceled": False,
+        "departure_is_canceled": False,
+    }
+    schema = {
+        "linie": pl.String,
+        "day": pl.Date,
+        "trip": pl.String,
+        "eva": pl.String,
+        "an_plan": pl.Int16,
+        "an_delay": pl.Int16,
+        "ab_plan": pl.Int16,
+        "ab_delay": pl.Int16,
+        "arrival_is_canceled": pl.Boolean,
+        "departure_is_canceled": pl.Boolean,
+    }
+    api = TestClient(main.app)
+    params = {"bhf": station, "umstieg_min": 0}
+    assert api.get("/umstiegszeit", params=params).status_code == 503  # not uploaded yet
+    blob.put("gruppen.parquet", parquet(pl.DataFrame({"eva": [station], "gruppe": [station]})))
+    blob.put(REPLAY, parquet(pl.DataFrame([stop], schema=schema)))
+    blob.clock[0] += 61
+    r = api.get("/umstiegszeit", params=params)
+    assert (r.status_code, r.json()["n"], r.json()["p90"]) == (200, 1, 7.0)
+    assert blob.names().count(REPLAY) == 2  # the miss, then the download
+    api.get("/umstiegszeit", params=params)
+    assert blob.names().count(REPLAY) == 2  # within the cooldown: no new check
+
+
+def test_a_replay_table_that_vanished_from_the_blob_is_removed_by_the_next_check(blob):
+    blob.put(REPLAY, b"r" * 20)
+    fetch.refresh_big(main.REPLAY_PATH)
+    del blob.files[REPLAY]
+    blob.clock[0] += 60
+    fetch.refresh_big(main.REPLAY_PATH)  # the planner then answers 503, like the optional files
+    assert not os.path.exists(main.REPLAY_PATH)

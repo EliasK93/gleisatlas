@@ -1,14 +1,19 @@
 """Download the API's data files at container start: `python -m backend.fetch`, and keep the
-collector's two files current while the API runs.
+optional files current while the API runs.
 
 DATA_URL is a base URL ending in `/`; each file comes from DATA_URL + its file name. Without
 DATA_URL nothing happens (local runs read `data/` directly).
 
-The files of `DATA_FILES` must come, or the start fails. The collector's files (`heute.parquet`,
-`live_tage.parquet`) are optional: a 404 means "none" and removes an old copy, any other failure
+The files of `DATA_FILES` must come, or the start fails. The optional files (the collector's
+`heute.parquet` and `live_tage.parquet`, the planner's `plan_fahrten`, `plan_halte` and `gruppen`)
+are fetched at start too, but a 404 means "none" and removes an old copy, and any other failure
 keeps the old copy. `refresh_live` checks them again at most once a minute with a conditional GET:
 the downloaded file gets the blob's Last-Modified as its modified time, which is also what the next
-check sends as If-Modified-Since (so a restarted process needs no memory of the last check)."""
+check sends as If-Modified-Since (so a restarted process needs no memory of the last check).
+
+The planner's replay table (about 350 MB) is not fetched at start, so no page's cold start pays for
+it: `refresh_big` downloads it for the first planner request, which waits, and checks it like the
+optional files after that."""
 
 import logging
 import math
@@ -24,12 +29,14 @@ from email.utils import formatdate, parsedate_to_datetime
 from http.client import HTTPException
 
 TIMEOUT = 60  # seconds per connection read at start
-REFRESH_TIMEOUT = 10  # a request waits for no longer than this for a refresh
+REFRESH_TIMEOUT = 10  # seconds per connection read of a refresh, not for the whole download
 COOLDOWN = 60  # seconds between two checks of the live files
 
 log = logging.getLogger("gleisatlas")
 _lock = threading.Lock()
 _checked = -math.inf  # _clock() of the last check
+_big_lock = threading.Lock()
+_big_checked = -math.inf  # _clock() of the last check of the big file
 _clock = time.monotonic  # replaced in tests
 
 
@@ -93,6 +100,24 @@ def refresh_live(paths: Iterable[str]) -> None:
         _lock.release()
 
 
+def refresh_big(path: str) -> None:
+    """Bring the big optional file at `path` up to date, at most once per COOLDOWN seconds. While
+    it is missing every caller waits for the download in progress (or makes it), so the first
+    request after a start answers with the data and not 503; once it is here a caller that finds
+    another one checking goes on with the file it has. A 404 removes the old copy, like the
+    optional files', and any other failure keeps it; the next check comes a COOLDOWN later."""
+    global _big_checked
+    base = os.environ.get("DATA_URL")
+    if not base or not _big_lock.acquire(blocking=not os.path.exists(path)):
+        return
+    try:
+        if _clock() - _big_checked >= COOLDOWN:
+            _big_checked = _clock()
+            _sync_all(base, (path,))
+    finally:
+        _big_lock.release()
+
+
 def main() -> None:
     # shortcut: every start downloads all files, checked only by their length (no checksum or ETag),
     # and imports backend.main (FastAPI and Polars, a second or two) for the path list; compare a
@@ -110,7 +135,7 @@ def main() -> None:
                 _copy(src, path)
         except OSError as e:
             sys.exit(f"download failed: {name}: {e}")
-    _sync_all(base, (api.HEUTE_PATH, api.LIVE_TAGE_PATH))
+    _sync_all(base, api.optional_files())
 
 
 if __name__ == "__main__":
