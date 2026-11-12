@@ -230,7 +230,7 @@ Not part of the v1.0 DoD: CI/CD auto-deploy, monitoring, backtest of prediction 
 | # | Point | Approach |
 |---|---|---|
 | O1 | Connection source (4.2) | Decided: the GTFS timetable for the list of trains, our own data for their history, see [ADR 0003](docs/adr/0003-connection-source.md) |
-| O2 | Rule for a missed connection in the replay: take the next connection or count as failed? | Set in the replay-engine ADR; proposal: next connection of the same relation, max. +120 min |
+| O2 | Rule for a missed connection in the replay: take the next connection or count as failed? | Decided: the next train of the same line, at most +120 min later by plan, otherwise the day counts as failed, see [docs/planner.md](docs/planner.md) §3 |
 | O3 | Current Azure free grants and billing items | Checked, see [docs/deployment.md](docs/deployment.md) §4 |
 | O5 | Project time frame | Not fixed; optional features only after v1.0 |
 | O6 | Handling of the timetable change (train numbers) | Decided: mark the change; the split per period comes with the planner (see [docs/pipeline.md](docs/pipeline.md)) |

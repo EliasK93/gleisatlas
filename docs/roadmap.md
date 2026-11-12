@@ -133,11 +133,11 @@ Each step gets its own plan and its own section here once it starts.
 4. [x] Show more in the Rankings (section "Show more in the Rankings")
 5. [x] The image registry on GitHub Container Registry instead of Azure Container Registry, checked with one test deploy together with the larger data (re-check: the GHCR, deploy and memory checks in [deployment.md](deployment.md) §6; the cold start, the collector and the cost checks there are still open)
 6. [x] The quality audit's fixes, tested and committed (section "Quality audit")
-7. [ ] The planner, M9+ below
+7. [ ] The planner, M9+ below (the replay engine is built, the planner and transfer UI follows)
 
 ## M9+ Planner (v1.0)
 - [x] Connection-source spike (ADR) (re-check: [adr/0003-connection-source.md](adr/0003-connection-source.md) is accepted; the planner's doc is [planner.md](planner.md))
-- [ ] Replay engine
+- [x] Replay engine (re-check: `uv run pytest -q tests/core/test_connections.py tests/core/test_replay.py tests/core/test_stopmap.py tests/pipeline/test_gtfs.py tests/api/test_planner_api.py`, and `uv run python -m pipeline.update` prints the `gtfs:` line with both shares; the tests that cover AC-9, AC-10 and AC-13 and the threshold flag are named in [planner.md](planner.md) §5)
 - [ ] Planner and transfer UI
 
 ## Ideas, unsorted
