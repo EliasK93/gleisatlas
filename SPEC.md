@@ -126,13 +126,13 @@ The planner takes the list of trains of a date from the gtfs.de GTFS feeds for l
 ### F3 – Connection comparison in a time window (v1.0)
 - F3.1 Input: start, destination (autocomplete), time window as arrival *or* departure ("arrival between 8:00 and 9:30"), weekday or date, train category filter, optional max. transfers.
 - F3.2 Output per connection:
-  - **Arrival distribution** (core metric): median and P90 of the actual arrival time, visualised (e.g. box/strip plot over the time axis).
+  - **Arrival distribution** (core metric): the typical (median) actual arrival time, visualised as a histogram of the past arrivals over the planned travel time, with the share that arrived before the arrival time when one is set.
   - Cancellation risk (at least one leg cancelled).
   - **Transfer risk** per transfer (share of historical days on which the connection would have been missed).
-  - Derived: punctuality rate (< 6 min) and optionally "P(arrival before deadline X)" if the user sets a deadline.
+  - Derived: punctuality rate (< 6 min) and optionally "P(arrival before X)" if the user sets an arrival time.
   - Sample size n and period of the data.
 - F3.3 **"Historical replay" calculation method** (preferred): for each historical day of the same day type on which all partial trains ran, the connection is replayed, including missed connections (→ fall back to the next connection or count as "failed"; rule to be set in the ADR). This captures correlations between trains. Fallback for too small n: independence assumption, marked in the UI.
-- F3.4 Sorting: by median arrival, P90 arrival, transfer risk, departure time.
+- F3.4 Sorting: by typical (median) arrival, by the share before the arrival time (when one is set), by transfer risk, by departure time.
 - F3.5 Warning on a thin data basis (threshold configurable, default n < 15).
 
 ### F4 – Transfer recommendation (v1.0)
@@ -191,7 +191,7 @@ See [docs/roadmap.md](docs/roadmap.md).
 - [x] AC-8: Every metric shows n and the data period. (`frontend/e2e/heatmap.spec.ts`, "7 weekday rows, hatched thin cells, approximate values, day totals"; `frontend/e2e/station.spec.ts`, "four tiles with value, sentence, meta and a coloured edge")
 
 ### Connection comparison (F3, F4)
-- [x] AC-9: For a test relation with 1 transfer and a 90 min window, all matching connections are shown with median, P90, cancellation and transfer risk. (`tests/api/test_planner_api.py`, `test_every_connection_of_a_relation_with_a_change_in_90_minutes_has_its_risks`; shown: `frontend/e2e/planner.spec.ts`, "each row shows times, trains, the sentence and its chips; a merged leg gets one badge per train")
+- [x] AC-9: For a test relation with 1 transfer and a 90 min window, all matching connections are shown with median, P90, cancellation and transfer risk. (`tests/api/test_planner_api.py`, `test_every_connection_of_a_relation_with_a_change_in_90_minutes_has_its_risks`; shown: `frontend/e2e/planner.spec.ts`, "each row shows times, trains, the typical arrival and its chips; a merged leg gets one badge per train")
 - [x] AC-10: The replay engine is tested against a hand-built mini dataset (at least 3 days, including a missed connection and a cancellation) with known expected results. (`tests/core/test_replay.py`, `test_four_days_give_a_saved_change_a_failed_change_a_cancellation_and_a_day_not_counted`)
 - [x] AC-11: A visible warning appears when n is below the threshold. (`frontend/e2e/planner.spec.ts`, "a thin row is hatched and warns; an independent row says how it was estimated"; the flag: `tests/core/test_replay.py`, `test_the_independent_fallback_is_always_flagged_as_thin`)
 - [x] AC-12: The train category filter affects the connection selection (e.g. "without ICE" yields no connection with an ICE leg). (`tests/core/test_connections.py`, `test_the_kategorien_filter_keeps_only_those_trains`; `frontend/e2e/planner.spec.ts`, "picking Nahverkehr writes g=regional, and the next request asks for regional trains only")
@@ -199,7 +199,7 @@ See [docs/roadmap.md](docs/roadmap.md).
 
 ### UI and operation
 - [x] AC-14, Discover: the map, Live-Lage, the station page and the pattern pages are usable at 375 px width without horizontal scrolling. (`frontend/e2e/map.spec.ts`, "panel is a bottom sheet above the tab bar, legend collapsed, no sideways scroll"; `frontend/e2e/lage.spec.ts`, "the page has no sideways scroll, with the legend open too"; `frontend/e2e/station.spec.ts`, "one column, tiles 2 × 2, no sideways scroll"; `frontend/e2e/shell.spec.ts`, "tab bar replaces the sidebar, heatmap is transposed, no sideways scroll"; `frontend/e2e/zeitverlauf.spec.ts`, "the day view fits 375 px without sideways scroll and shows its trend")
-- [x] AC-14, Plan: the connection comparison is usable at 375 px width without horizontal scrolling. (`frontend/e2e/planner.spec.ts`, "results and an expanded row fit 375 px without sideways scroll" and "the band spans the row's full width on a phone"; `frontend/e2e/transfer.spec.ts`, "the transfer check fits 375 px without sideways scroll")
+- [x] AC-14, Plan: the connection comparison is usable at 375 px width without horizontal scrolling. (`frontend/e2e/planner.spec.ts`, "results and an expanded row fit 375 px without sideways scroll" and "the band spans the row's full width, and the arrival time's line stays inside it"; `frontend/e2e/transfer.spec.ts`, "the transfer check fits 375 px without sideways scroll")
 - [x] AC-15, Discover: the filters of a page are in its URL, so a shared link reproduces the same view. (`frontend/e2e/rankings.spec.ts`, "the URL drives the request and the controls"; `frontend/e2e/period.spec.ts`, "picking von and bis writes them to the URL and the next request carries them"; `frontend/e2e/lage.spec.ts`, "land in the URL opens the state's card and survives a change of day; an unknown one shows Germany")
 - [x] AC-15, Plan: a search URL of the connection comparison can be shared and reproduces the same view. (`frontend/e2e/planner.spec.ts`, "a full URL sends exactly its parameters and fills every control", "a weekday link resolves to the next such date inside the feed", "an old date shows a note and a button for the next same weekday")
 - [ ] AC-16: A budget with alerts is set up on the Azure resource group and its alert e-mail tested; the first full month of operation stays within it.

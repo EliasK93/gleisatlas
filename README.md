@@ -31,6 +31,10 @@ Built with Claude Code using test-driven development, planned milestones and rev
 <td align="center" valign="top" width="50%"><p><b>Line</b></p><img src="docs/images/line.png" width="100%" alt="Line page of the RE57 with its key figures, the route and a map of its sections"><br>One line along its route, here the RE57: each section between two stops coloured by where trains lose or make up time.</td>
 <td align="center" valign="top" width="50%"><p><b>Graphic timetable</b></p><img src="docs/images/bildfahrplan.png" width="100%" alt="Graphic timetable of the RE57 on 4 November 2026 with every trip as a line through time and stops"><br>Every trip of one day as a line through time and stops, the timetable dashed and the actual run coloured by its delay.</td>
 </tr>
+<tr>
+<td align="center" valign="top" width="50%"><p><b>Connection planner</b></p><img src="docs/images/planner.png" width="100%" alt="Planner with the connections from Köln Hbf to Dortmund Hbf arriving by 10:30, each with its scheduled travel time and a histogram of past arrivals"><br>Every connection around a time replayed on past days, here Köln to Dortmund by 10:30: past arrivals as a histogram and the share in time.</td>
+<td align="center" valign="top" width="50%"><p><b>Transfer check</b></p><img src="docs/images/transfer.png" width="100%" alt="Transfer check for Köln Hbf with the change times for 80, 90 and 95% of arrivals"><br>How much time to change trains would have been enough at a station, here Köln Hbf, for 80, 90 and 95% of all arrivals or of one arriving line.</td>
+</tr>
 </table>
 
 ## Features
@@ -43,7 +47,7 @@ Built with Claude Code using test-driven development, planned milestones and rev
 - **Rankings**: the worst and best stations, lines and sections between two stops, with a minimum sample so that chance doesn't win, and records like the busiest stations and the lines with the most trains per hour. Each list starts with its top 10 and shows more on a click.
 - **Line page**: one line along its route with the four metrics per stop, the sections where trains lose or make up time (on a map and along the route), and a graphic timetable of planned against actual trips for any of the last 28 days. A section picked on the route or the map has its own link.
 - **Time series**: day by day with a trend, or monthly as a switch (lines are monthly). Timetable changes and gaps in the data are marked.
-- **Connection planner**: start, destination, a time window and a weekday or date. Every connection of the window from the timetable is replayed on the past days of the same day type and shows its typical and worst-10% arrival, the cancellation risk, the risk of each transfer and the chance to arrive before a deadline. Thin samples are marked. A transfer check gives the change time that sufficed at a station for 80, 90 and 95% of arrivals.
+- **Connection planner**: start, destination, a departure or arrival time or a time window, and a date or weekday. Every connection from the timetable is replayed on the past days of the same day type and shows its typical arrival with a histogram of past arrivals, the cancellation risk, the risk of each transfer and, with an arrival time, the share that arrived in time. Thin samples are marked. A transfer check gives the change time that sufficed at a station for 80, 90 and 95% of arrivals, for all trains or one arriving line or train type.
 - **Filters in the URL**: period, category (regional or long-distance), station and metric live in the link, and so does the planner's search, so a shared link opens the same view.
 - **Search**: stations and lines, Ctrl+K jumps to the search field.
 - **German or English, light or dark**: the language follows the browser on the first visit. The theme follows the system or a fixed choice.

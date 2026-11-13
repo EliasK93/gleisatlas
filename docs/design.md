@@ -1,6 +1,6 @@
 # Gleisatlas – Design Concept
 
-> **Note:** Light and dark mode are both implemented; the dark values in section 3.1 are the mockup's, except `--text-3`, which is lightened for contrast (see [theme-and-language.md](theme-and-language.md)). The mockup mixes light and dark areas in places; the light token set in section 3.1 is authoritative. UI strings are quoted in German as they appear in the app; the app also has an English catalog. The implementation deviates where the feature docs record a decision: Inter is bundled instead of loaded from a CDN, there is no component library (the "shadcn/ui basis" cells), and the URL keys are those of [app-shell.md](app-shell.md) §2. Clickable mockup with fake data: [design/mockup.html](design/mockup.html).
+> **Note:** Light and dark mode are both implemented; the dark values in section 3.1 are the mockup's, except `--text-3`, which is lightened for contrast (see [theme-and-language.md](theme-and-language.md)). The mockup mixes light and dark areas in places; the light token set in section 3.1 is authoritative. UI strings are quoted in German as they appear in the app; the app also has an English catalog. The implementation deviates where the feature docs record a decision: Inter is bundled instead of loaded from a CDN, there is no component library (the "shadcn/ui basis" cells), and the URL keys are those of [app-shell.md](app-shell.md) §2. The planner's form and rows follow [planner.md](planner.md) §3 and §4: one time or a window instead of the deadline field, a histogram of the past arrivals instead of the median and P90 bars, the dot plot and the whisker left out. Clickable mockup with fake data: [design/mockup.html](design/mockup.html).
 
 ## 0. Guiding idea
 
@@ -29,7 +29,7 @@ All views are addressable through hash/path routes with query parameters → **s
 | Discover | Weekday × hour | `/muster/heatmap?bhf=8000105&g=fern` |
 | Discover | Rankings | `/muster/rankings?typ=linien&min=1000` |
 | Discover | Time series | `/muster/zeitverlauf?bhf=8000105` |
-| Plan ("Planen") | Plan a connection | `/planen?start=8000207&ziel=8000105&wochentag=di&an=08:00-09:30&frist=09:00` |
+| Plan ("Planen") | Plan a connection | `/planen?start=8000207&ziel=8000105&wochentag=di&an=09:00` |
 | Plan | Check a transfer (a station; the check of two trains comes later) | `/umstieg?bhf=8000261&puffer=5` |
 | Info | How to read the numbers / data and license | `/methodik` |
 
