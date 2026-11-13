@@ -12,6 +12,7 @@ from typing import Literal
 
 import polars as pl
 
+from core.categories import category_expr
 from core.connections import MAX_WARTEN_MIN, Connection, Leg
 from core.holidays import nationwide_holidays
 from core.search import norm
@@ -58,6 +59,9 @@ class ReplayStats:
     # per leg, the (day, trip) pairs it matched on every day it ran: equal for two connections that
     # are the same trains in the data; not part of the comparison of two statistics
     trips: tuple[tuple[tuple[date, str], ...], ...] = field(default=(), compare=False)
+    # the actual arrivals as (minute, share of n) by minute: they sum to 1 minus the failed and
+    # the cancelled share; not part of the comparison, like `trips`
+    arrivals: tuple[tuple[int, float], ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -201,6 +205,7 @@ def _stats(
         deadline_share=None
         if frist is None
         else share(sum(w for a, w in tally.arrivals.items() if a <= frist)),
+        arrivals=tuple((a, w / total) for a, w in sorted(tally.arrivals.items())),
         transfers=tuple(
             TransferStats(
                 risk=missed / tried if tried else None,
@@ -445,20 +450,31 @@ def replay(
 
 
 def umstiegszeit(
-    rows: pl.DataFrame, eva: str, gruppen: pl.DataFrame, umstieg_min: int = 5
+    rows: pl.DataFrame,
+    eva: str,
+    gruppen: pl.DataFrame,
+    umstieg_min: int = 5,
+    *,
+    linie: str | None = None,
+    kategorie: str | None = None,
 ) -> StationTransfer:
     """The P80, P90 and P95 of the arrival delays at every EVA of the station group of `eva` in
     `rows` (the replay table) plus `umstieg_min`, as in `TransferStats` with a next train on time;
     cancelled stops left out and a missing delay as 0. `gruppen` is the group table (eva,
-    gruppe)."""
+    gruppe). `linie` keeps the arrivals of that line id only, `kategorie` those of lines of that
+    category by the leading letters of the line name (as the plan tables derive it)."""
     here = _in_groups(pl.DataFrame({"eva": [eva]}), "eva", gruppen).item()
+    keep = (
+        pl.col("an_plan").is_not_null()
+        & ~pl.col("arrival_is_canceled")
+        & (pl.lit(True) if linie is None else pl.col("linie") == linie)
+    )
+    if kategorie is not None:
+        letters = pl.col("linie").str.extract(r"^[A-Za-z]+", 0).fill_null("")
+        keep &= category_expr(letters) == kategorie
     counts = (
         _in_groups(rows, "eva", gruppen)
-        .filter(
-            (pl.col("eva") == here)
-            & pl.col("an_plan").is_not_null()
-            & ~pl.col("arrival_is_canceled")
-        )
+        .filter((pl.col("eva") == here) & keep)
         .select(delay=pl.col("an_delay").fill_null(0) + umstieg_min)
         .group_by("delay")
         .len()

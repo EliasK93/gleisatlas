@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 import polars as pl
+import pytest
 
 from core.connections import Connection, Leg
 from core.replay import (
@@ -508,3 +509,43 @@ def test_a_leg_whose_type_never_occurs_still_matches_by_the_old_order():
         (1, TUE, "t3"),
         (2, MON, "k2"),  # "27" has the empty type, like "27:Z"
     ]
+
+
+def test_the_arrivals_of_a_replay_sum_to_one_minus_the_failed_and_the_cancelled_share():
+    # Monday 10:33, then the failed Tuesday and the cancelled Wednesday
+    [stats] = replay([CHANGE], FOUR_DAYS, FRI, NO_GROUPS, min_n=3)
+    assert stats.arrivals == ((633, 1 / 3),)
+    assert sum(s for _, s in stats.arrivals) == pytest.approx(1 - 2 / 3)
+
+
+def test_the_arrivals_of_independent_legs_sum_to_one_minus_the_failed_and_the_cancelled_share():
+    # as in the independent test above: 10:00 and 10:02 twice each of 12 combinations
+    [stats] = replay([CHANGE], FOUR_DAYS, FRI, NO_GROUPS)
+    assert stats.unabhaengig
+    assert stats.arrivals == ((600, 2 / 12), (602, 2 / 12))
+    assert sum(s for _, s in stats.arrivals) == pytest.approx(1 - (4 + 4) / 12)
+
+
+def test_a_connection_without_history_has_no_arrivals():
+    [stats] = replay([CHANGE], FOUR_DAYS, date(2026, 11, 1), NO_GROUPS)
+    assert (stats.n, stats.arrivals) == (0, ())
+
+
+def test_umstiegszeit_counts_only_the_arrivals_of_a_line_or_a_category():
+    rows = [
+        *ride(MON, "t1", "RE1:A", "A", "B", (480, 0), (520, 2)),
+        *ride(MON, "t2", "RE1:A", "A", "B", (480, 0), (520, 4)),
+        *ride(MON, "t3", "ICE9:A", "A", "B", (480, 0), (520, 10)),
+        *ride(MON, "t4", "S1:A", "A", "B", (480, 0), (520, 20)),
+    ]
+    assert umstiegszeit(frame(rows), "B", NO_GROUPS, umstieg_min=0).n == 4
+    assert umstiegszeit(frame(rows), "B", NO_GROUPS, umstieg_min=0, linie="RE1:A").n == 2
+    assert umstiegszeit(frame(rows), "B", NO_GROUPS, umstieg_min=0, kategorie="fern") == (
+        StationTransfer(n=1, p80=10.0, p90=10.0, p95=10.0)
+    )
+    assert umstiegszeit(frame(rows), "B", NO_GROUPS, umstieg_min=0, kategorie="regional").n == 3
+    both_filters = umstiegszeit(
+        frame(rows), "B", NO_GROUPS, linie="ICE9:A", kategorie="regional", umstieg_min=0
+    )
+    assert both_filters.n == 0
+    assert umstiegszeit(frame(rows), "B", NO_GROUPS, linie="XX1:A").n == 0
