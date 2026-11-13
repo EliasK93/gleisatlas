@@ -306,32 +306,52 @@ export function DayField({
   );
 }
 
-/** A station picker that looks like a field: its label above, the station or "Bahnhof wählen". */
+/**
+ * A station (or, with `scope` "linien", a line) picker that looks like a field: its label and the
+ * pick or `empty` ("Bahnhof wählen"). `compact` puts the label above a box as high as the other
+ * fields' boxes; the button keeps the label in its name.
+ */
 export function StationField({
   id,
   label,
   name,
+  scope = "bahnhoefe",
+  empty = t("plan.pick"),
+  compact,
   onPick,
 }: {
   id: string;
   label: string;
   name?: string;
-  onPick: (eva: string) => void;
+  scope?: "bahnhoefe" | "linien";
+  empty?: string;
+  compact?: boolean;
+  onPick: (value: string) => void;
 }) {
-  return (
+  const field = (
     <Picker
       id={id}
-      scope="bahnhoefe"
+      scope={scope}
       onPick={onPick}
-      className="hit flex h-[52px] w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 text-left hover:border-text-3"
+      className={`hit flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 text-left hover:border-text-3 ${compact ? "h-11 md:h-[38px]" : "h-[52px]"}`}
     >
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-xs font-[550] text-text-2">{label}</span>
+        <span className={compact ? "sr-only" : "text-xs font-[550] text-text-2"}>{label}</span>
         <span className={`truncate font-semibold ${name ? "" : "text-text-3"}`}>
-          {name ?? t("plan.pick")}
+          {name ?? empty}
         </span>
       </span>
     </Picker>
+  );
+  return compact ? (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span aria-hidden="true" className="text-xs font-[550] text-text-2">
+        {label}
+      </span>
+      {field}
+    </div>
+  ) : (
+    field
   );
 }
 

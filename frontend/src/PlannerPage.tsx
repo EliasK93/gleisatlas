@@ -54,6 +54,7 @@ import {
   writePlan,
   writeTransfer,
   type Plan,
+  type PlanChange,
   type PlanSort,
 } from "./urlKeys";
 import { useSetParams } from "./useSetParams";
@@ -64,6 +65,8 @@ type Verbindungen = components["schemas"]["Verbindungen"];
 /** The window the API takes, in minutes. */
 const WINDOW_MIN = 15;
 const WINDOW_MAX = 240;
+/** A time point asks for this long a window: after the departure, or before the arrival. */
+const SPAN = 90;
 /** A transfer that held on at least this whole percent needs no safer alternative (F4.2). */
 const SAFE = 90;
 
@@ -73,6 +76,14 @@ const weekdayIndex = (ymd: string) => (new Date(`${ymd}T00:00:00Z`).getUTCDay() 
 const nextOn = (from: string, wd: number) => addDays(from, (wd - weekdayIndex(from) + 7) % 7);
 /** The chips' labels: ICU's short weekday without its full stop ("Mo.", en "Mon"). */
 const CHIPS = WEEKDAYS.map((code, i) => ({ code, label: dayName(i, true).replace(".", "") }));
+const clockNow = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Berlin",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+/** Minutes since midnight in Berlin now. */
+const berlinMinutes = () => minutesOf(clockNow.format(new Date()));
 
 /** A share in whole percent, as `share` shows it: colours and thresholds compare this, so they agree with the number. */
 const whole = (p: number) => Math.round(p * 100);
@@ -87,72 +98,99 @@ const held = (risiko: number | null) => (risiko === null ? null : 1 - risiko);
 const safe = (risiko: number | null) => whole(held(risiko) ?? 0) >= SAFE;
 const pct = (p: number) => share(p * 100);
 
-/** The connections in the chosen order; the rows without history always last. */
+/**
+ * The connections in the chosen order. Thin rows follow the rows with data enough in every order
+ * but the departure; the rows without history are always last.
+ */
 function sorted(list: Verbindung[], sort: PlanSort) {
   const key = {
     median: (v: Verbindung) => v.median ?? Infinity,
-    p90: (v: Verbindung) => v.p90 ?? Infinity,
+    frist: (v: Verbindung) => -(v.frist_anteil ?? 0),
     // A transfer no day reached counts as missed.
     risiko: (v: Verbindung) => Math.max(0, ...v.wechsel.map((w) => w.risiko ?? 1)),
     ab: (v: Verbindung) => v.ab,
   }[sort];
-  return [...list].sort((a, b) => +(a.n === 0) - +(b.n === 0) || key(a) - key(b) || a.ab - b.ab);
+  const thin = (v: Verbindung) => +(sort !== "ab" && v.wenig_daten);
+  return [...list].sort(
+    (a, b) =>
+      +(a.n === 0) - +(b.n === 0) ||
+      thin(a) - thin(b) ||
+      key(a) - key(b) ||
+      (a.median ?? Infinity) - (b.median ?? Infinity) ||
+      a.ab - b.ab,
+  );
 }
 
 /**
- * The shared time axis of the arrival bands: from before the earliest planned arrival to past the
- * latest P90 (and the deadline), with a tick step that leaves room for the labels.
+ * The shared time axis of the bands: from the earliest departure to past the latest planned
+ * arrival, P90 and deadline, with a tick step that leaves room for the labels. `bin` is the
+ * histogram's bin in minutes: the narrowest of 2, 5 and 10 that is at least 6 px wide at the
+ * band's `width`.
  */
-function axisOf(list: Verbindung[], deadline: number | undefined, narrow: boolean) {
-  const times = list.flatMap((v) => [v.an, v.median ?? v.an, v.p90 ?? v.median ?? v.an]);
+function axisOf(list: Verbindung[], deadline: number | undefined, narrow: boolean, width: number) {
+  const first = Math.min(...list.map((v) => v.ab));
+  const times = list.flatMap((v) => [v.an, v.p90 ?? v.an]);
   if (deadline !== undefined) times.push(deadline);
-  const lo = Math.floor((Math.min(...times) - 5) / 15) * 15;
-  const hi = Math.ceil((Math.max(...times) + 5) / 15) * 15;
-  const step = [15, 30, 60, 120, 240].find((s) => (hi - lo) / s <= (narrow ? 4 : 6)) ?? 480;
+  const last = Math.max(...times);
+  const step = [15, 30, 60, 120, 240].find((s) => (last - first) / s <= (narrow ? 4 : 6)) ?? 480;
+  const lo = Math.floor(first / step) * step;
+  const hi = Math.ceil((last + 5) / step) * step;
   const ticks = [];
-  for (let tick = Math.ceil(lo / step) * step; tick <= hi; tick += step) ticks.push(tick);
+  for (let tick = lo; tick <= hi; tick += step) ticks.push(tick);
   const x = (min: number) => `${((Math.min(Math.max(min, lo), hi) - lo) / (hi - lo)) * 100}%`;
-  return { lo, hi, step, ticks, x };
+  const bin = [2, 5].find((b) => (b / (hi - lo)) * width >= 6) ?? 10;
+  return { lo, hi, step, ticks, x, bin };
 }
 type Axis = ReturnType<typeof axisOf>;
 
 export default function PlannerPage() {
   const [params] = useSearchParams();
   const setParams = useSetParams();
-  const set = (change: Partial<Plan>) => setParams(withPlan(change));
+  const set = (change: PlanChange) => setParams(withPlan(change));
   const narrow = useNarrow();
   const f = readPlan(params);
   const datenstand = useDatenstand();
   const first = datenstand.data?.plan_erster_tag ?? undefined;
   const last = datenstand.data?.plan_letzter_tag ?? undefined;
-  // A weekday means its next date from today on (or from the feed's first day); without a day
-  // key, today's weekday.
+  // The default day is today, or tomorrow once the time point or the window's end has passed in
+  // Berlin (or the feed's first day); a weekday means its next date from that day on.
   const today = berlinToday();
-  const from = first && first > today ? first : today;
+  // A window that crosses midnight ends on the next day: its end counts 24 hours later.
+  const end = minutesOf(f.bis ?? f.zeit) + (f.bis && f.bis < f.zeit ? 1440 : 0);
+  const soonest = berlinMinutes() > end ? addDays(today, 1) : today;
+  const from = first && first > soonest ? first : soonest;
   const wd = f.datum
     ? weekdayIndex(f.datum)
     : f.wochentag
       ? WEEKDAYS.indexOf(f.wochentag)
-      : weekdayIndex(today);
+      : weekdayIndex(from);
   const datum = f.datum ?? nextOn(from, wd);
   const inside = !!first && !!last && datum >= first && datum <= last;
-  const start = minutesOf(f.von);
-  const fenster = (minutesOf(f.bis) - start + 1440) % 1440;
+  // A time point is the window after a departure or the window before an arrival; an arrival
+  // time (the point or the window's end) is the deadline.
+  const point = minutesOf(f.zeit);
+  const start = f.bis || f.bezug === "ab" ? point : Math.max(0, point - SPAN);
+  const fenster = f.bis
+    ? (minutesOf(f.bis) - point + 1440) % 1440
+    : f.bezug === "ab"
+      ? SPAN
+      : point - start;
+  const frist = f.bezug === "an" ? (f.bis ?? f.zeit) : undefined;
   const windowOk = fenster >= WINDOW_MIN && fenster <= WINDOW_MAX;
-  const sort = f.sort ?? defaultSort(f.frist);
+  const sort = f.sort ?? defaultSort(f.bezug);
   const startStation = useStation(f.start, !!f.start);
   const zielStation = useStation(f.ziel, !!f.ziel);
   const query = {
     von: f.start ?? "",
     nach: f.ziel ?? "",
     datum,
-    zeit: f.von,
+    zeit: clock(start),
     fenster,
     bezug: f.bezug,
     kategorien: f.g ? [f.g] : undefined,
     max_umstiege: f.umstiege,
     umstieg_min: f.puffer,
-    frist: f.frist,
+    frist,
   };
   const q = useQuery({
     queryKey: ["verbindungen", query],
@@ -188,6 +226,12 @@ export default function PlannerPage() {
     eva && (s.data?.name ?? t("filter.eva", { eva }));
   const startName = name(startStation, f.start);
   const zielName = name(zielStation, f.ziel);
+  // An hour more: later for departures, earlier for arrivals, so the arrival time stays.
+  const wider =
+    fenster + 60 <= WINDOW_MAX &&
+    (f.bezug === "ab"
+      ? { zeit: clock(start), bis: clock(start + fenster + 60) }
+      : start >= 60 && { zeit: clock(start - 60), bis: frist });
 
   // An invalid window shows its hint in the form and nothing here.
   let body: ReactNode;
@@ -224,17 +268,17 @@ export default function PlannerPage() {
     body = (
       <EmptyCard title={t("plan.empty")} hint={t("plan.emptyHint")}>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
-          {fenster + 60 <= WINDOW_MAX && (
-            <button
-              type="button"
-              className={PRIMARY}
-              onClick={() => set({ bis: clock(minutesOf(f.bis) + 60) })}
-            >
+          {wider && (
+            <button type="button" className={PRIMARY} onClick={() => set(wider)}>
               {t("plan.empty.wider")}
             </button>
           )}
           {f.umstiege < 3 && (
-            <button type="button" className="btn" onClick={() => set({ umstiege: f.umstiege + 1 })}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => set((c) => ({ umstiege: c.umstiege + 1 }))}
+            >
               {t("plan.empty.transfers")}
             </button>
           )}
@@ -266,14 +310,14 @@ export default function PlannerPage() {
               })}
             </p>
           </div>
-          <SortSelect value={sort} onChange={(s) => set({ sort: s })} />
+          <SortSelect value={sort} deadline={!!frist} onChange={(s) => set({ sort: s })} />
         </div>
-        <Legend deadline={!!f.frist} />
+        <Legend deadline={!!frist} />
         <Results
           list={list}
           data={data}
-          f={f}
-          datum={datum}
+          puffer={f.puffer}
+          deadline={frist === undefined ? undefined : minutesOf(frist)}
           narrow={narrow}
           dimmed={q.isPlaceholderData}
         />
@@ -298,9 +342,9 @@ export default function PlannerPage() {
           set={set}
           names={{ start: startName, ziel: zielName }}
           datum={datum}
+          from={from}
           first={first}
           last={last}
-          wd={f.datum ? undefined : wd}
           windowOk={windowOk}
           narrow={narrow}
         />
@@ -337,8 +381,7 @@ function Skeleton() {
 }
 
 const LABEL = "text-xs font-[550] text-text-2";
-const INPUT =
-  "h-11 w-full min-w-0 rounded-lg border border-border bg-surface px-2.5 tabular-nums focus:border-accent md:h-[38px]";
+const BOX = "h-11 w-full min-w-0 rounded-lg border border-border bg-surface px-2.5 md:h-[38px]";
 
 /** The form: every change writes the URL at once, there is no submit button. */
 function Form({
@@ -346,25 +389,36 @@ function Form({
   set,
   names,
   datum,
+  from,
   first,
   last,
-  wd,
   windowOk,
   narrow,
 }: {
   f: Plan;
-  set: (change: Partial<Plan>) => void;
+  set: (change: PlanChange) => void;
   names: { start?: string; ziel?: string };
   datum: string;
+  /** The default day, which a picked date equal to it leaves unwritten. */
+  from: string;
   first?: string;
   last?: string;
-  /** The pressed weekday chip; none while a date is set. */
-  wd?: number;
   windowOk: boolean;
   narrow: boolean;
 }) {
   const hint = useId();
-  const deadline = useId();
+  const describedBy = windowOk ? undefined : hint;
+  // A time point becomes the window after a departure or before an arrival; a window becomes its
+  // start for a departure and its end for an arrival.
+  // From the current URL: a quick click after another change must not see the last render's keys.
+  const mode = (m: "punkt" | "fenster") =>
+    set((c) =>
+      m === "punkt"
+        ? { zeit: c.bezug === "an" ? (c.bis ?? c.zeit) : c.zeit, bis: undefined }
+        : c.bezug === "ab"
+          ? { bis: clock(minutesOf(c.zeit) + SPAN) }
+          : { zeit: clock(Math.max(0, minutesOf(c.zeit) - SPAN)), bis: c.zeit },
+    );
   const more = (
     <>
       <Field label={t("plan.categories")}>
@@ -379,6 +433,7 @@ function Form({
           onChange={(g) => set({ g: g || undefined })}
           className="-mx-1 px-1 py-1.5 md:m-0 md:p-0"
         />
+        <p className="text-xs text-text-3">{t("plan.catHint")}</p>
       </Field>
       <Field label={t("plan.maxTransfers")}>
         <Segmented
@@ -415,18 +470,28 @@ function Form({
           type="button"
           aria-label={t("plan.swap")}
           title={t("plan.swap")}
-          onClick={() => set({ start: f.ziel, ziel: f.start })}
+          onClick={() => set((c) => ({ start: c.ziel, ziel: c.start }))}
           className="hit absolute top-1/2 right-10 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-full border border-border bg-surface text-text-2 hover:text-text"
         >
           <Icon name="xfer" className="size-4 rotate-90" />
         </button>
       </div>
 
-      <Field label={t("plan.window")}>
-        {/* Reads as a sentence: "Abfahrt zwischen 08:00 und 09:30". */}
+      <Field label={t("plan.time")}>
+        <Segmented
+          label={t("plan.timeMode")}
+          options={[
+            { value: "punkt", label: t("plan.mode.punkt") },
+            { value: "fenster", label: t("plan.mode.fenster") },
+          ]}
+          value={f.bis ? "fenster" : "punkt"}
+          onChange={mode}
+          className="py-1.5 md:p-0"
+        />
+        {/* Reads as a sentence: "Abfahrt ab 08:00", "Ankunft zwischen 08:00 und 09:30". */}
         <div className="flex items-center gap-2 text-[13px] text-text-2">
           <Segmented
-            label={t("plan.window")}
+            label={t("plan.bezug")}
             options={[
               { value: "ab", label: t("plan.bezug.ab") },
               { value: "an", label: t("plan.bezug.an") },
@@ -435,71 +500,86 @@ function Form({
             onChange={(bezug) => set({ bezug })}
             className="py-1.5 md:p-0"
           />
-          <span>{t("plan.between")}</span>
+          <span>{f.bis ? t("plan.between") : t(`plan.at.${f.bezug}`)}</span>
         </div>
-        <div className="flex items-center gap-2 text-[13px] text-text-2">
+        {f.bis ? (
+          <div className="flex items-center gap-2 text-[13px] text-text-2">
+            <TimeField
+              label={t("plan.windowStart")}
+              value={f.zeit}
+              describedBy={describedBy}
+              onPick={(zeit) => set({ zeit })}
+            />
+            <span>{t("plan.and")}</span>
+            <TimeField
+              label={t("plan.windowEnd")}
+              value={f.bis}
+              describedBy={describedBy}
+              onPick={(bis) => set({ bis })}
+            />
+          </div>
+        ) : (
           <TimeField
-            label={t("plan.windowStart")}
-            value={f.von}
-            describedBy={windowOk ? undefined : hint}
-            onPick={(von) => von && set({ von })}
+            label={t(`plan.time.${f.bezug}`)}
+            value={f.zeit}
+            describedBy={describedBy}
+            onPick={(zeit) => set({ zeit })}
           />
-          <span>{t("plan.and")}</span>
-          <TimeField
-            label={t("plan.windowEnd")}
-            value={f.bis}
-            describedBy={windowOk ? undefined : hint}
-            onPick={(bis) => bis && set({ bis })}
-          />
-        </div>
+        )}
         {!windowOk && (
           <p id={hint} className="text-[13px] text-r5">
-            {t("plan.windowHint")}
+            {t(f.bis ? "plan.windowHint" : "plan.timeHint")}
           </p>
         )}
       </Field>
 
       <Field label={t("plan.day")}>
-        <div role="group" aria-label={t("plan.weekday")} className="flex flex-wrap gap-1">
-          {CHIPS.map(({ code, label }, i) => (
-            <button
-              key={code}
-              type="button"
-              aria-pressed={wd === i}
-              onClick={() => set({ wochentag: code, datum: undefined })}
-              className={`hit h-8 min-w-9 cursor-pointer rounded-[7px] border px-2 font-medium ${
-                wd === i
-                  ? "border-transparent bg-accent-soft text-accent"
-                  : "border-border bg-surface text-text-2 hover:bg-surface-2"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center gap-1 text-[13px] text-text-2">
-          {t("plan.orDate")}
-          <DayField
-            label={t("plan.date")}
-            value={datum}
-            min={first}
-            max={last}
-            onPick={(d) => set({ datum: d, wochentag: undefined })}
-          />
-        </div>
-      </Field>
-
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor={deadline} className={LABEL}>
-          {t("plan.deadline")} <span className="font-normal text-text-3">{t("plan.optional")}</span>
-        </label>
-        <TimeField
-          id={deadline}
-          value={f.frist}
-          optional
-          onPick={(frist) => set({ frist: frist || undefined })}
+        <Segmented
+          label={t("plan.day")}
+          options={[
+            { value: "datum", label: t("plan.date") },
+            { value: "wochentag", label: t("plan.weekday") },
+          ]}
+          value={f.wochentag ? "wochentag" : "datum"}
+          onChange={(m) =>
+            set(
+              m === "wochentag"
+                ? { wochentag: WEEKDAYS[weekdayIndex(datum)], datum: undefined }
+                : { datum: datum === from ? undefined : datum, wochentag: undefined },
+            )
+          }
+          className="py-1.5 md:p-0"
         />
-      </div>
+        {f.wochentag ? (
+          <div role="group" aria-label={t("plan.weekday")} className="grid grid-cols-7 gap-1">
+            {CHIPS.map(({ code, label }) => (
+              <button
+                key={code}
+                type="button"
+                aria-pressed={f.wochentag === code}
+                onClick={() => set({ wochentag: code })}
+                className={`hit h-8 cursor-pointer rounded-[7px] border text-[13px] font-medium ${
+                  f.wochentag === code
+                    ? "border-transparent bg-accent-soft text-accent"
+                    : "border-border bg-surface text-text-2 hover:bg-surface-2"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className={`${BOX} flex items-center px-1`}>
+            <DayField
+              label={t("plan.date")}
+              value={datum}
+              min={first}
+              max={last}
+              onPick={(d) => set({ datum: d })}
+            />
+          </div>
+        )}
+      </Field>
 
       {narrow ? (
         <details className="group">
@@ -526,34 +606,29 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 /**
- * A native time field that writes only whole times ("HH:MM"), or an emptied field when `optional`.
- * Uncontrolled like `DayField`: React would put the URL's time back while a part is retyped; it
- * follows `value` when that changes by other means, and a rejected entry returns to it on blur.
+ * A native time field that writes only whole times ("HH:MM"). Uncontrolled like `DayField`: React
+ * would put the URL's time back while a part is retyped; it follows `value` when that changes by
+ * other means, and a rejected entry returns to it on blur.
  */
 function TimeField({
-  id,
   label,
   value,
-  optional,
   describedBy,
   onPick,
 }: {
-  id?: string;
-  label?: string;
-  value?: string;
-  optional?: boolean;
+  label: string;
+  value: string;
   describedBy?: string;
   onPick: (v: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const el = input.current;
-    if (el && el.value !== (value ?? "") && document.activeElement !== el) el.value = value ?? "";
+    if (el && el.value !== value && document.activeElement !== el) el.value = value;
   }, [value]);
-  const ok = (v: string) => /^\d{2}:\d{2}$/.test(v) || (!!optional && v === "");
+  const ok = (v: string) => /^\d{2}:\d{2}$/.test(v);
   return (
     <input
-      id={id}
       ref={input}
       type="time"
       aria-label={label}
@@ -561,14 +636,23 @@ function TimeField({
       defaultValue={value}
       onChange={(e) => ok(e.target.value) && onPick(e.target.value)}
       onBlur={(e) => {
-        if (!ok(e.target.value)) e.target.value = value ?? "";
+        if (!ok(e.target.value)) e.target.value = value;
       }}
-      className={INPUT}
+      className={`${BOX} tabular-nums focus:border-accent`}
     />
   );
 }
 
-function SortSelect({ value, onChange }: { value: PlanSort; onChange: (s: PlanSort) => void }) {
+/** The sort select; the share in time only with an arrival time. */
+function SortSelect({
+  value,
+  deadline,
+  onChange,
+}: {
+  value: PlanSort;
+  deadline: boolean;
+  onChange: (s: PlanSort) => void;
+}) {
   const id = useId();
   return (
     <div className="flex items-center gap-2 text-[13px] text-text-2">
@@ -579,7 +663,7 @@ function SortSelect({ value, onChange }: { value: PlanSort; onChange: (s: PlanSo
         onChange={(e) => onChange(e.target.value as PlanSort)}
         className="h-11 cursor-pointer rounded-lg border border-border bg-surface px-2 text-text md:h-8"
       >
-        {PLAN_SORTS.map((s) => (
+        {PLAN_SORTS.filter((s) => deadline || s !== "frist").map((s) => (
           <option key={s} value={s}>
             {t(`plan.sort.${s}`)}
           </option>
@@ -597,15 +681,21 @@ function Legend({ deadline }: { deadline: boolean }) {
     </span>
   );
   return (
-    <div className="mb-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-2">
-      {item(<i aria-hidden="true" className="h-3.5 w-0.5 bg-text" />, "plan.legend.plan")}
+    <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-2">
       {item(
-        <i aria-hidden="true" className="h-2.5 w-[18px] rounded-sm bg-text-2" />,
-        "plan.legend.median",
+        <span aria-hidden="true" className="flex items-center">
+          <i className="h-1.5 w-[18px] rounded-l-full bg-text-3/40" />
+          <i className="h-3.5 w-0.5 bg-text" />
+        </span>,
+        "plan.legend.travel",
       )}
       {item(
-        <i aria-hidden="true" className="h-2.5 w-[18px] rounded-sm bg-text-2/30" />,
-        "plan.legend.p90",
+        <span aria-hidden="true" className="flex h-3.5 items-end gap-px">
+          {[6, 14, 10, 4].map((h) => (
+            <i key={h} className="w-1 rounded-t-sm bg-text-2" style={{ height: h }} />
+          ))}
+        </span>,
+        "plan.legend.arrivals",
       )}
       {deadline &&
         item(
@@ -624,20 +714,29 @@ const ROW = "grid gap-x-4 gap-y-2 px-4 xl:grid-cols-[170px_minmax(0,1fr)_190px] 
 function Results({
   list,
   data,
-  f,
-  datum,
+  puffer,
+  deadline,
   narrow,
   dimmed,
 }: {
   list: Verbindung[];
   data: Verbindungen;
-  f: Plan;
-  datum: string;
+  puffer: number;
+  deadline?: number;
   narrow: boolean;
   dimmed: boolean;
 }) {
-  const deadline = f.frist ? minutesOf(f.frist) : undefined;
-  const axis = axisOf(list, deadline, narrow);
+  // The bands' width, measured on the axis above them, which shares their column.
+  const scale = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(360);
+  useEffect(() => {
+    const el = scale.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const axis = axisOf(list, deadline, narrow, width);
   // The open row by its connection, so a new sort or new data keeps the same one open.
   const [open, setOpen] = useState<string | null>(null);
   // By departure, for the safer later connection of an expanded row.
@@ -648,7 +747,7 @@ function Results({
     >
       <div aria-hidden="true" className={`${ROW} h-[34px] border-b border-border bg-surface-2`}>
         <span className="max-xl:hidden" />
-        <div className="relative h-full text-[11.5px] text-text-3 tabular-nums">
+        <div ref={scale} className="relative h-full text-[11.5px] text-text-3 tabular-nums">
           {/* A tick label under the deadline's label would show through it. */}
           {axis.ticks
             .filter((tick) => deadline === undefined || Math.abs(tick - deadline) > axis.step / 3)
@@ -679,8 +778,7 @@ function Results({
             <Row
               key={key}
               v={v}
-              f={f}
-              datum={datum}
+              puffer={puffer}
               data={data}
               axis={axis}
               deadline={deadline}
@@ -697,7 +795,7 @@ function Results({
 
 /** The line names of a leg: a merged leg ("IC 55 / ICE 43") is one badge per train. */
 const Trains = ({ v }: { v: Verbindung }) => (
-  <span className="flex flex-wrap items-center gap-1">
+  <span className="flex min-w-0 flex-wrap items-center gap-1">
     {v.teilstrecken.map((leg, i) => (
       <Fragment key={i}>
         {i > 0 && (
@@ -718,8 +816,7 @@ const Trains = ({ v }: { v: Verbindung }) => (
 
 function Row({
   v,
-  f,
-  datum,
+  puffer,
   data,
   axis,
   deadline,
@@ -728,8 +825,7 @@ function Row({
   later,
 }: {
   v: Verbindung;
-  f: Plan;
-  datum: string;
+  puffer: number;
   data: Verbindungen;
   axis: Axis;
   deadline?: number;
@@ -755,15 +851,24 @@ function Row({
           aria-expanded={open}
           aria-controls={id}
           onClick={onToggle}
-          className="hit flex min-h-11 cursor-pointer flex-col items-start gap-1 text-left"
+          className="hit flex min-h-11 w-full min-w-0 cursor-pointer flex-col items-start gap-1 text-left"
         >
+          {/* Fixed slots sized for "23:59", so the times line up across the rows. */}
           <span className="flex items-baseline gap-1.5 tabular-nums">
-            <span data-testid="dep" className="text-[17px] font-[650]">
+            <span data-testid="dep" className="min-w-[2.9em] text-right text-[17px] font-[650]">
               {formatMinutes(v.ab)}
             </span>
-            <span className="text-[13px] font-medium text-text-3">→ {formatMinutes(v.an)}</span>
+            <span aria-hidden="true" className="text-[13px] text-text-3">
+              →
+            </span>
+            <span
+              data-testid="arr"
+              className="min-w-[2.9em] text-right text-[13px] font-medium text-text-3"
+            >
+              {formatMinutes(v.an)}
+            </span>
           </span>
-          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className="flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
             <Trains v={v} />
             <span className="text-xs text-text-3">
               ·{" "}
@@ -775,48 +880,31 @@ function Row({
             </span>
           </span>
         </button>
-        {none ? (
-          <i aria-hidden="true" className="hatch block h-10 rounded-md" />
-        ) : (
-          <Band v={v} axis={axis} deadline={deadline} />
-        )}
+        <Band v={v} axis={axis} deadline={deadline} />
         <div className="flex flex-col gap-1 text-[13px]">
           {none ? (
             <p className="text-text-2">{t("plan.noHistory")}</p>
           ) : (
             <>
-              {/* The median and the P90 as text: the band's text alternative. A failed day is a
-                  cancellation or a missed transfer without a later train of the same line. */}
+              {/* The typical arrival and the share before the arrival time as text: the band's
+                  text alternative. A failed day is a cancellation or a missed transfer without a
+                  later train of the same line. */}
               <p className={grey}>
-                {v.median === null ? (
-                  t("plan.medianNone")
-                ) : (
-                  <>
-                    {tx("plan.median", {
+                {v.median === null
+                  ? t("plan.medianNone")
+                  : tx("plan.median", {
                       time: <b className="font-[650] tabular-nums">{formatMinutes(v.median)}</b>,
                     })}
-                    {" · "}
-                    {v.p90 === null
-                      ? t("plan.sentenceNone")
-                      : tx("plan.sentence", {
-                          time: (
-                            <b className="text-[15px] font-[650] tabular-nums">
-                              {formatMinutes(v.p90)}
-                            </b>
-                          ),
-                        })}
-                  </>
-                )}
               </p>
-              {f.frist && v.frist_anteil !== null && (
+              {deadline !== undefined && v.frist_anteil !== null && (
                 <p className={thin ? "text-text-3" : "text-text-2"}>
                   {tx("plan.deadlineShare", {
-                    time: formatMinutes(minutesOf(f.frist)),
+                    time: formatMinutes(deadline),
                     share: <b className={thin ? "" : "text-text"}>{pct(v.frist_anteil)}</b>,
                   })}
                 </p>
               )}
-              <Chips v={v} puffer={f.puffer} />
+              <Chips v={v} puffer={puffer} />
               {thin && (
                 <p className="text-xs text-text-2">
                   <span aria-hidden="true">◌ </span>
@@ -828,21 +916,19 @@ function Row({
           )}
         </div>
       </div>
-      {open && (
-        <Details id={id} v={v} datum={datum} data={data} later={later} deadline={deadline} />
-      )}
+      {open && <Details id={id} v={v} data={data} later={later} deadline={deadline} />}
     </li>
   );
 }
 
 /**
- * The arrival band on the shared axis: a tick at the planned arrival, a strong bar to the median, a
- * light bar to the P90 (to the axis end when the P90 or median is a failed day), the deadline dashed.
- * Coloured by the deadline share when there is one, else by punctuality; a thin sample is hatched.
- * The sentence beside it says the same, so the band is hidden from screen readers.
+ * The band on the shared axis: a slim neutral bar for the planned travel time ending in a tick at
+ * the planned arrival, over it a histogram of the past arrivals in bins of `axis.bin` minutes
+ * (those after the axis end in its last bin), and the deadline dashed. The bins are coloured by
+ * the deadline share when there is one, else by punctuality, and hatched for a thin sample; a row
+ * without history has a hatched travel bar only. The text beside it says the same, so the band is
+ * hidden from screen readers.
  */
-// shortcut: the band stops at the P90 and the design's 20-dot plot is left out, since the API sends
-// only the median and the P90; add both with more quantiles in /verbindungen
 function Band({ v, axis, deadline }: { v: Verbindung; axis: Axis; deadline?: number }) {
   const cls =
     deadline !== undefined && v.frist_anteil !== null
@@ -851,11 +937,16 @@ function Band({ v, axis, deadline }: { v: Verbindung; axis: Axis; deadline?: num
         ? 5
         : classOf("puenktlich", Math.round(v.puenktlich * 100));
   const fill = v.wenig_daten ? "hatch border border-text-3" : FILL.r[cls - 1];
-  const strongEnd = v.median ?? v.an;
-  const lightEnd = v.p90 ?? axis.hi;
+  const lastBin = Math.ceil((axis.hi - axis.lo) / axis.bin) - 1;
+  const bins = new Map<number, number>();
+  for (const a of v.ankuenfte) {
+    const i = Math.min(lastBin, Math.max(0, Math.floor((a.an - axis.lo) / axis.bin)));
+    bins.set(i, (bins.get(i) ?? 0) + a.anteil);
+  }
+  const top = Math.max(...bins.values());
   const span = (a: number, b: number) => ({
-    left: axis.x(Math.min(a, b)),
-    width: `max(3px, calc(${axis.x(Math.max(a, b))} - ${axis.x(Math.min(a, b))}))`,
+    left: axis.x(a),
+    width: `calc(${axis.x(b)} - ${axis.x(a)})`,
   });
   return (
     <div data-testid="band" aria-hidden="true" className="relative h-10">
@@ -866,23 +957,34 @@ function Band({ v, axis, deadline }: { v: Verbindung; axis: Axis; deadline?: num
           style={{ left: axis.x(tick) }}
         />
       ))}
-      {v.median !== null && (
-        <i
-          className={`absolute top-1/2 -mt-2 h-4 rounded-l ${fill}`}
-          style={span(v.an, strongEnd)}
-        />
-      )}
       <i
-        className={`absolute top-1/2 -mt-2 h-4 rounded-r opacity-35 ${fill}`}
-        style={span(strongEnd, lightEnd)}
+        className={`absolute bottom-0.5 h-1.5 rounded-l-full ${v.n === 0 ? "hatch border border-text-3" : "bg-text-3/40"}`}
+        style={span(v.ab, v.an)}
       />
+      {[...bins].map(([i, s]) => {
+        const at = axis.lo + i * axis.bin;
+        return (
+          <i
+            key={i}
+            data-testid="bin"
+            className={`absolute bottom-2.5 rounded-t-sm ${fill}`}
+            style={{
+              ...span(at, at + axis.bin),
+              width: `max(2px, calc(${axis.x(at + axis.bin)} - ${axis.x(at)} - 1px))`,
+              height: `${Math.max(2, (s / top) * 28)}px`,
+            }}
+          />
+        );
+      })}
       <i
-        className="absolute top-1/2 -mt-[13px] h-[26px] w-0.5 -translate-x-px rounded-sm bg-text"
+        className="absolute inset-y-0 w-0.5 -translate-x-px rounded-sm bg-text"
         style={{ left: axis.x(v.an) }}
       />
+      {/* Across the row's padding only beside the text column, so it never crosses text. */}
       {deadline !== undefined && (
         <i
-          className="absolute -top-3 -bottom-3 border-l-2 border-dashed border-text opacity-75"
+          data-testid="deadline-line"
+          className="absolute inset-y-0 border-l-2 border-dashed border-text opacity-75 xl:-inset-y-3"
           style={{ left: axis.x(deadline) }}
         />
       )}
@@ -935,24 +1037,16 @@ function Chips({ v, puffer }: { v: Verbindung; puffer: number }) {
   );
 }
 
-/** The day type of the sample (SPEC F3.3). */
-// shortcut: the weekday alone names it, so a nationwide holiday on a weekday reads Mo–Fr although the API counted it as a Sunday; serve the day type in /verbindungen if that misleads
-const dayType = (datum: string): MessageKey =>
-  (["plan.daytype.samstag", "plan.daytype.sonntag"] as const)[weekdayIndex(datum) - 5] ??
-  "plan.daytype.werktag";
-
 /** The expanded row: the legs, each transfer in a sentence, a safer later connection, the meta line. */
 function Details({
   id,
   v,
-  datum,
   data,
   later,
   deadline,
 }: {
   id: string;
   v: Verbindung;
-  datum: string;
   data: Verbindungen;
   later: Verbindung[];
   deadline?: number;
@@ -971,7 +1065,7 @@ function Details({
   const meta = [
     v.puenktlich !== null && t("plan.meta.puenktlich", { share: pct(v.puenktlich) }),
     t("plan.meta.n", { n: int(v.n) }),
-    t(dayType(datum)),
+    t(`plan.daytype.${data.tagestyp}`),
     data.stichprobe_von &&
       data.stichprobe_bis &&
       formatDays(data.stichprobe_von, data.stichprobe_bis),

@@ -1,5 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockPlanner, NOT_FOUND, queryOf, UNAVAILABLE } from "./fixtures";
+import {
+  LINE_ID,
+  mockPlanner,
+  NOT_FOUND,
+  queryOf,
+  umstiegszeitFixture,
+  UNAVAILABLE,
+} from "./fixtures";
 
 const transferRequests = (requests: URL[]) =>
   requests.filter((u) => u.pathname === "/umstiegszeit");
@@ -67,6 +74,128 @@ test.describe("desktop", () => {
     await expect(
       page.getByRole("heading", { name: "Für diesen Bahnhof gibt es keine Ankünfte" }),
     ).toBeVisible();
+  });
+
+  test("a line and a train type write linie and g and narrow the request; the sentence names the line", async ({
+    page,
+  }) => {
+    const requests = await mockPlanner(page);
+    await page.goto("/umstieg?bhf=8000207");
+    await expect(page.getByRole("button", { name: /^Ankommende Linie/ })).toContainText(
+      "Alle Linien",
+    );
+    await page.getByRole("button", { name: /^Ankommende Linie/ }).click();
+    await page.getByRole("combobox", { name: "Linie suchen" }).fill("re57");
+    await page.getByRole("option", { name: /RE57/ }).click();
+    await expect(page).toHaveURL(/\/umstieg\?bhf=8000207&linie=RE57%3A08000080$/);
+    await expect
+      .poll(() => lastQuery(requests))
+      .toEqual({ bhf: "8000207", umstieg_min: "5", linie: LINE_ID });
+    await expect(page.getByRole("button", { name: /^Ankommende Linie/ })).toContainText(
+      "RE57 Dortmund Hbf – Warburg (Westf)",
+    );
+    await expect(
+      page.getByText("Mit RE57 in Köln Hbf reichten 8 min für 9 von 10 Ankünften", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await page
+      .getByRole("group", { name: "Zuggattungen" })
+      .getByRole("button", { name: "Nahverkehr", exact: true })
+      .click();
+    await expect(page).toHaveURL(/&linie=RE57%3A08000080&g=regional$/);
+    await expect
+      .poll(() => lastQuery(requests))
+      .toEqual({ bhf: "8000207", umstieg_min: "5", linie: LINE_ID, kategorie: "regional" });
+    await page.getByRole("button", { name: "Linie entfernen" }).click();
+    await expect(page).toHaveURL(/\/umstieg\?bhf=8000207&g=regional$/);
+    await expect(
+      page.getByText("Im Nahverkehr reichten in Köln Hbf 11 min für 9 von 10 Ankünften", {
+        exact: true,
+      }),
+    ).toBeVisible();
+  });
+
+  test("a selection without arrivals gets its own card", async ({ page }) => {
+    await mockPlanner(page, {
+      umstiegszeit: (b, m, linie, kategorie) =>
+        linie ? NOT_FOUND : umstiegszeitFixture(b, m, linie, kategorie),
+    });
+    await page.goto(`/umstieg?bhf=8000207&linie=${encodeURIComponent(LINE_ID)}`);
+    await expect(
+      page.getByRole("heading", { name: "Keine Ankünfte dieser Auswahl in den letzten 120 Tagen" }),
+    ).toBeVisible();
+    await expect(page.getByText("Für diesen Bahnhof gibt es keine Ankünfte")).toHaveCount(0);
+    await expect(page.getByText(/gibt es mehr Ankünfte/)).toHaveCount(0);
+    // The button drops the line and the train type, and the station's own answer shows.
+    await page.getByRole("button", { name: "Auswahl aufheben" }).click();
+    await expect(page).toHaveURL(/\/umstieg\?bhf=8000207$/);
+    await expect(
+      page.getByText("In Köln Hbf reichten 11 min für 9 von 10 Ankünften", { exact: true }),
+    ).toBeVisible();
+  });
+
+  test("another line shows the skeleton, not the old minutes; another slack keeps them, dimmed", async ({
+    page,
+  }) => {
+    await mockPlanner(page);
+    let releaseSlack = () => {};
+    let releaseLine = () => {};
+    const slack = new Promise<void>((done) => (releaseSlack = done));
+    const line = new Promise<void>((done) => (releaseLine = done));
+    await page.route(
+      (url) => url.pathname === "/umstiegszeit",
+      async (route) => {
+        const q = new URL(route.request().url()).searchParams;
+        if (q.get("umstieg_min") === "8") await slack;
+        if (q.has("linie")) await line;
+        await route.fallback();
+      },
+    );
+    await page.goto("/umstieg?bhf=8000207");
+    const old = page.getByText("In Köln Hbf reichten 11 min für 9 von 10 Ankünften", {
+      exact: true,
+    });
+    await expect(old).toBeVisible();
+    await expect(page.getByTestId("answer")).toHaveCSS("opacity", "1");
+    await page.getByLabel("Umstiegspuffer").selectOption("8");
+    await expect(old).toBeVisible();
+    await expect(page.getByTestId("answer")).toHaveCSS("opacity", "0.6");
+    releaseSlack();
+    await expect(
+      page.getByText("In Köln Hbf reichten 14 min für 9 von 10 Ankünften", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /^Ankommende Linie/ }).click();
+    await page.getByRole("combobox", { name: "Linie suchen" }).fill("re57");
+    await page.getByRole("option", { name: /RE57/ }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Daten werden geladen" }),
+    ).toBeVisible();
+    await expect(page.getByText(/reichten 14 min/)).toHaveCount(0);
+    releaseLine();
+    await expect(
+      page.getByText("Mit RE57 in Köln Hbf reichten 11 min für 9 von 10 Ankünften", {
+        exact: true,
+      }),
+    ).toBeVisible();
+  });
+
+  test("the fields' boxes share their top edge and their height", async ({ page }) => {
+    await mockPlanner(page);
+    await page.goto("/umstieg?bhf=8000207");
+    await expect(page.getByRole("table")).toBeVisible();
+    const boxes = await Promise.all(
+      [
+        page.getByRole("button", { name: /^Bahnhof/ }),
+        page.getByRole("button", { name: /^Ankommende Linie/ }),
+        page.getByLabel("Umstiegspuffer"),
+        page.getByRole("group", { name: "Zuggattungen" }),
+      ].map(async (l) => (await l.boundingBox())!),
+    );
+    for (const b of boxes) {
+      expect(Math.abs(b.y - boxes[0].y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(b.height - boxes[0].height)).toBeLessThanOrEqual(1);
+    }
   });
 
   test("a 503 says the check is not available here", async ({ page }) => {

@@ -93,6 +93,8 @@ test("the Live-Lage link from a line page with a Bildfahrplan day opens the newe
 });
 
 test("each page names itself in the document title", async ({ page }) => {
+  // Seventeen page loads in one test: about 18 s alone, past 30 s under the gate's load.
+  test.slow();
   const pages = [
     ["/karte", "Karte"],
     ["/lage", "Live-Lage"],

@@ -968,7 +968,10 @@ const leg = (
   nach_name: PLACES[nach][1],
   an,
 });
-/** A connection with history; `frist_anteil` follows from the median against the deadline. */
+/**
+ * A connection with history; `frist_anteil` follows from the median against the deadline. Its past
+ * arrivals: 30 % a minute before the median, 35 % a minute after it, 25 % at the P90.
+ */
 const conn = (
   teilstrecken: Teilstrecke[],
   stats: Partial<Verbindung> & { n: number },
@@ -985,6 +988,14 @@ const conn = (
   puenktlich: null,
   frist_anteil: null,
   wechsel: [],
+  ankuenfte:
+    stats.median == null
+      ? []
+      : [
+          { an: Math.round(stats.median) - 1, anteil: 0.3 },
+          { an: Math.round(stats.median) + 1, anteil: 0.35 },
+          { an: Math.round(stats.p90 ?? stats.median), anteil: 0.25 },
+        ],
   ...stats,
 });
 
@@ -1046,6 +1057,7 @@ export function verbindungenFixture(q: URLSearchParams): Verbindungen {
     datum: q.get("datum") ?? "",
     stichprobe_von: "2026-07-15",
     stichprobe_bis: "2026-11-11",
+    tagestyp: "werktag",
     verbindungen: all
       .filter((v) => kategorien.length !== 1 || (kategorien[0] === "fern") === fern(v))
       .map((v) =>
@@ -1060,17 +1072,29 @@ export const EMPTY_VERBINDUNGEN: Verbindungen = {
   datum: "",
   stichprobe_von: null,
   stichprobe_bis: null,
+  tagestyp: "werktag",
   verbindungen: [],
 };
 
-/** The change times at a station: the slack plus 4.2, 6 and 9.5 min, over 48,210 arrivals. */
-export const umstiegszeitFixture = (bhf: string, umstiegMin: number): Umstiegszeit => ({
+/**
+ * The change times at a station: the slack plus 4.2, 6 and 9.5 min, over 48,210 arrivals. A line
+ * keeps 1,240 arrivals with the slack plus 2, 3 and 5 min; a category keeps 30,000 with the
+ * station's minutes.
+ */
+export const umstiegszeitFixture = (
+  bhf: string,
+  umstiegMin: number,
+  linie: string | null = null,
+  kategorie: string | null = null,
+): Umstiegszeit => ({
   bhf,
   umstieg_min: umstiegMin,
-  n: 48210,
-  p80: umstiegMin + 4.2,
-  p90: umstiegMin + 6,
-  p95: umstiegMin + 9.5,
+  linie,
+  kategorie: kategorie === "fern" || kategorie === "regional" ? kategorie : null,
+  n: linie ? 1240 : kategorie ? 30000 : 48210,
+  p80: umstiegMin + (linie ? 2 : 4.2),
+  p90: umstiegMin + (linie ? 3 : 6),
+  p95: umstiegMin + (linie ? 5 : 9.5),
 });
 
 /** Serves the API and the base map style from fixtures. `heatmap`, `karte`, `statistik`,
@@ -1112,6 +1136,8 @@ export async function mockApi(
   umstiegszeit: (
     bhf: string,
     umstiegMin: number,
+    linie: string | null,
+    kategorie: string | null,
   ) => Umstiegszeit | typeof NOT_FOUND | typeof UNAVAILABLE | null = umstiegszeitFixture,
 ): Promise<URL[]> {
   const requests: URL[] = [];
@@ -1174,7 +1200,12 @@ export async function mockApi(
       } else if (name === "verbindungen") body = verbindungen(url.searchParams);
       else if (name === "umstiegszeit") {
         const q = url.searchParams;
-        body = umstiegszeit(q.get("bhf") ?? "", Number(q.get("umstieg_min") ?? 5));
+        body = umstiegszeit(
+          q.get("bhf") ?? "",
+          Number(q.get("umstieg_min") ?? 5),
+          q.get("linie"),
+          q.get("kategorie"),
+        );
       } else if (eva) {
         body = STATIONS.find((s) => s.eva === eva) ?? null;
         if (body === null) return route.fulfill({ status: 404, headers: CORS, json: {} });

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   datenstandPlan,
   EMPTY_VERBINDUNGEN,
@@ -10,8 +10,10 @@ import {
   verbindungenFixture,
 } from "./fixtures";
 
-/** The browser's clock: Thursday PLAN_TODAY, 10:00 in Berlin, the feed's first day. */
-const NOW = new Date(`${PLAN_TODAY}T10:00:00+01:00`);
+/** The browser's clock: Thursday PLAN_TODAY, 07:00 in Berlin, the feed's first day. */
+const NOW = new Date(`${PLAN_TODAY}T07:00:00+01:00`);
+/** The same day at 10:00, after the default departure time of 08:00. */
+const LATE = new Date(`${PLAN_TODAY}T10:00:00+01:00`);
 const BASE = "/planen?start=8000207&ziel=8000105";
 
 const results = (page: Page) => page.getByRole("list", { name: "Verbindungen" });
@@ -19,31 +21,52 @@ const rows = (page: Page) => results(page).getByRole("listitem");
 /** The row that departs at `dep` ("8:20"). */
 const row = (page: Page, dep: string) =>
   rows(page).filter({ has: page.getByTestId("dep").filter({ hasText: new RegExp(`^${dep}$`) }) });
+const bins = (r: Locator) => r.getByTestId("bin");
 const plannerRequests = (requests: URL[]) => requests.filter((u) => u.pathname === "/verbindungen");
 const lastQuery = (requests: URL[]) => queryOf(plannerRequests(requests).at(-1));
-const pressed = (page: Page, group: string, name: string) =>
-  page
-    .getByRole("group", { name: group })
-    .getByRole("button", { name, exact: true })
+const group = (page: Page, name: string) => page.getByRole("group", { name, exact: true });
+const pressed = (page: Page, name: string, button: string) =>
+  group(page, name)
+    .getByRole("button", { name: button, exact: true })
     .and(page.locator('[aria-pressed="true"]'));
+const press = (page: Page, name: string, button: string) =>
+  group(page, name).getByRole("button", { name: button, exact: true }).click();
 const noScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 /** The page's query string, decoded: the app writes ":" as "%3A", as URLSearchParams does. */
 const shown = (page: Page) => decodeURIComponent(new URL(page.url()).search);
 const queryMatches = (page: Page, re: RegExp) => expect.poll(() => shown(page)).toMatch(re);
+/** The top edges of the buttons of a group, rounded: one value means one line. */
+const lines = (g: Locator) =>
+  g
+    .getByRole("button")
+    .evaluateAll((els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().top)))]);
 
-async function open(page: Page, url = BASE, options: Parameters<typeof mockPlanner>[1] = {}) {
-  await page.clock.setSystemTime(NOW);
+async function open(
+  page: Page,
+  url = BASE,
+  options: Parameters<typeof mockPlanner>[1] = {},
+  now = NOW,
+) {
+  await page.clock.setSystemTime(now);
   const requests = await mockPlanner(page, options);
   await page.goto(url);
   return requests;
 }
 
+const REQUEST = {
+  von: "8000207",
+  nach: "8000105",
+  datum: PLAN_TODAY,
+  max_umstiege: "2",
+  umstieg_min: "5",
+};
+
 test.describe("desktop", () => {
   test.skip(({ isMobile }) => isMobile, "desktop layout");
 
   test("a full URL sends exactly its parameters and fills every control", async ({ page }) => {
-    const url = `${BASE}&datum=2026-11-20&an=07:30-09:00&g=fern&umstiege=1&puffer=8&frist=09:15&sort=ab`;
+    const url = `${BASE}&datum=2026-11-20&an=07:30-09:00&g=fern&umstiege=1&puffer=8&sort=ab`;
     const requests = await open(page, url);
     await expect(rows(page).first()).toBeVisible();
     expect(lastQuery(requests)).toEqual({
@@ -56,21 +79,20 @@ test.describe("desktop", () => {
       kategorien: "fern",
       max_umstiege: "1",
       umstieg_min: "8",
-      frist: "09:15",
+      frist: "09:00",
     });
     await expect(page.getByRole("button", { name: /^Von/ })).toContainText("Köln Hbf");
     await expect(page.getByRole("button", { name: /^Nach/ })).toContainText("Frankfurt (Main) Hbf");
-    await expect(pressed(page, "Zeitfenster", "Ankunft")).toBeVisible();
+    await expect(pressed(page, "Zeitangabe", "Zeitfenster")).toBeVisible();
+    await expect(pressed(page, "Abfahrt oder Ankunft", "Ankunft")).toBeVisible();
     await expect(page.getByLabel("Beginn des Zeitfensters")).toHaveValue("07:30");
     await expect(page.getByLabel("Ende des Zeitfensters")).toHaveValue("09:00");
+    await expect(pressed(page, "Tag", "Datum")).toBeVisible();
     await expect(page.getByLabel("Datum")).toHaveValue("2026-11-20");
-    await expect(
-      page.getByRole("group", { name: "Wochentag" }).locator('[aria-pressed="true"]'),
-    ).toHaveCount(0);
+    await expect(group(page, "Wochentag")).toHaveCount(0);
     await expect(pressed(page, "Zuggattungen", "Fernverkehr")).toBeVisible();
     await expect(pressed(page, "Max. Umstiege", "1")).toBeVisible();
     await expect(page.getByLabel("Umstiegspuffer")).toHaveValue("8");
-    await expect(page.getByLabel(/Muss da sein um/)).toHaveValue("09:15");
     await expect(page.getByLabel("Sortieren")).toHaveValue("ab");
     expect(new URL(page.url()).search).toBe(new URL(url, "http://x").search);
   });
@@ -80,71 +102,155 @@ test.describe("desktop", () => {
   }) => {
     const requests = await open(page);
     await expect(rows(page).first()).toBeVisible();
-    // Today is a Thursday inside the feed: its weekday is the default day.
-    expect(lastQuery(requests)).toEqual({
-      von: "8000207",
-      nach: "8000105",
-      datum: PLAN_TODAY,
-      zeit: "08:00",
-      fenster: "90",
-      bezug: "ab",
-      max_umstiege: "2",
-      umstieg_min: "5",
-    });
-    await expect(pressed(page, "Wochentag", "Do")).toBeVisible();
+    // A departure from 08:00 today: 08:00 has not passed at 07:00.
+    expect(lastQuery(requests)).toEqual({ ...REQUEST, zeit: "08:00", fenster: "90", bezug: "ab" });
+    await expect(pressed(page, "Zeitangabe", "Zeitpunkt")).toBeVisible();
+    await expect(pressed(page, "Abfahrt oder Ankunft", "Abfahrt")).toBeVisible();
+    await expect(page.getByLabel("Abfahrt ab")).toHaveValue("08:00");
+    await expect(pressed(page, "Tag", "Datum")).toBeVisible();
+    await expect(page.getByLabel("Datum")).toHaveValue(PLAN_TODAY);
     await expect(page).toHaveURL(/\/planen\?start=8000207&ziel=8000105$/);
 
-    await page
-      .getByRole("group", { name: "Zeitfenster" })
-      .getByRole("button", { name: "Ankunft" })
-      .click();
-    await queryMatches(page, /&an=08:00-09:30$/);
-    await page.getByLabel("Ende des Zeitfensters").fill("10:00");
-    await queryMatches(page, /&an=08:00-10:00$/);
-    await page
-      .getByRole("group", { name: "Wochentag" })
-      .getByRole("button", { name: "Di" })
-      .click();
-    await queryMatches(page, /&wochentag=di&an=08:00-10:00$/);
-    await page
-      .getByRole("group", { name: "Max. Umstiege" })
-      .getByRole("button", { name: "3" })
-      .click();
+    await press(page, "Abfahrt oder Ankunft", "Ankunft");
+    await queryMatches(page, /&an=08:00$/);
+    await page.getByLabel("Ankunft bis").fill("10:30");
+    await queryMatches(page, /&an=10:30$/);
+    await expect(page.getByLabel("Sortieren")).toHaveValue("frist");
+    await press(page, "Zeitangabe", "Zeitfenster");
+    await queryMatches(page, /&an=09:00-10:30$/);
+    await page.getByLabel("Ende des Zeitfensters").fill("11:00");
+    await queryMatches(page, /&an=09:00-11:00$/);
+    await press(page, "Tag", "Wochentag");
+    await queryMatches(page, /&wochentag=do&an=09:00-11:00$/);
+    await expect(pressed(page, "Wochentag", "Do")).toBeVisible();
+    await press(page, "Wochentag", "Di");
+    await queryMatches(page, /&wochentag=di&an=09:00-11:00$/);
+    await press(page, "Max. Umstiege", "3");
     await queryMatches(page, /&umstiege=3$/);
     await page.getByLabel("Umstiegspuffer").selectOption("10");
     await queryMatches(page, /&umstiege=3&puffer=10$/);
-    await page.getByLabel(/Muss da sein um/).fill("09:45");
-    await queryMatches(page, /&puffer=10&frist=09:45$/);
-    await expect(page.getByLabel("Sortieren")).toHaveValue("p90");
     await page.getByLabel("Sortieren").selectOption("risiko");
-    await queryMatches(page, /&frist=09:45&sort=risiko$/);
+    await queryMatches(page, /&puffer=10&sort=risiko$/);
     await expect
       .poll(() => lastQuery(requests))
       .toEqual({
-        von: "8000207",
-        nach: "8000105",
+        ...REQUEST,
         datum: "2026-11-17",
-        zeit: "08:00",
+        zeit: "09:00",
         fenster: "120",
         bezug: "an",
         max_umstiege: "3",
         umstieg_min: "10",
-        frist: "09:45",
+        frist: "11:00",
       });
+  });
+
+  test("an arrival time asks for the 90 minutes before it, with the time as the deadline", async ({
+    page,
+  }) => {
+    const requests = await open(page, `${BASE}&an=10:30`);
+    await expect(rows(page).first()).toBeVisible();
+    expect(lastQuery(requests)).toEqual({
+      ...REQUEST,
+      zeit: "09:00",
+      fenster: "90",
+      bezug: "an",
+      frist: "10:30",
+    });
+    await expect(page.getByLabel("Ankunft bis")).toHaveValue("10:30");
+    await expect(page.getByLabel("Muss da sein um")).toHaveCount(0);
+  });
+
+  test("an arrival time early in the day shortens the window, and under 15 min sends nothing", async ({
+    page,
+  }) => {
+    const requests = await open(page, `${BASE}&an=00:40`);
+    await expect(rows(page).first()).toBeVisible();
+    expect(lastQuery(requests)).toMatchObject({ zeit: "00:00", fenster: "40", frist: "00:40" });
+    await page.getByLabel("Ankunft bis").fill("00:10");
+    await expect(page.getByText("Ankunftszeit frühestens 00:15")).toBeVisible();
+    await expect(page.getByText("Das Zeitfenster muss", { exact: false })).toHaveCount(0);
+    expect(plannerRequests(requests).map((u) => u.searchParams.get("fenster"))).not.toContain("10");
+  });
+
+  test("a departure window link opens in window mode and sends no deadline", async ({ page }) => {
+    const requests = await open(page, `${BASE}&ab=08:00-09:15`);
+    await expect(rows(page).first()).toBeVisible();
+    expect(lastQuery(requests)).toEqual({ ...REQUEST, zeit: "08:00", fenster: "75", bezug: "ab" });
+    await expect(pressed(page, "Zeitangabe", "Zeitfenster")).toBeVisible();
+    await expect(page.getByLabel("Beginn des Zeitfensters")).toHaveValue("08:00");
+    await expect(page.getByLabel("Ende des Zeitfensters")).toHaveValue("09:15");
+    await expect(page.getByTestId("deadline")).toHaveCount(0);
+  });
+
+  test("switching the mode carries the time over", async ({ page }) => {
+    await open(page, `${BASE}&ab=09:00`);
+    await press(page, "Zeitangabe", "Zeitfenster");
+    await queryMatches(page, /&ab=09:00-10:30$/);
+    await page.getByLabel("Beginn des Zeitfensters").fill("09:15");
+    await queryMatches(page, /&ab=09:15-10:30$/);
+    await press(page, "Zeitangabe", "Zeitpunkt");
+    // A departure takes the window's start, an arrival its end.
+    await queryMatches(page, /&ab=09:15$/);
+    await press(page, "Zeitangabe", "Zeitfenster");
+    await press(page, "Abfahrt oder Ankunft", "Ankunft");
+    await queryMatches(page, /&an=09:15-10:45$/);
+    await press(page, "Zeitangabe", "Zeitpunkt");
+    await queryMatches(page, /&an=10:45$/);
+  });
+
+  const tomorrowOncePassed = async ({ page }: { page: Page }) => {
+    const requests = await open(page, BASE, {}, LATE);
+    await expect(rows(page).first()).toBeVisible();
+    expect(lastQuery(requests).datum).toBe("2026-11-13");
+    await expect(page.getByLabel("Datum")).toHaveValue("2026-11-13");
+    await expect(page).toHaveURL(/\/planen\?start=8000207&ziel=8000105$/);
+    // A later departure, or a window that ends later, is still today.
+    await page.getByLabel("Abfahrt ab").fill("11:00");
+    await expect.poll(() => lastQuery(requests).datum).toBe(PLAN_TODAY);
+    await page.goto(`${BASE}&ab=08:00-10:30`);
+    await expect
+      .poll(() => lastQuery(requests))
+      .toMatchObject({ datum: PLAN_TODAY, zeit: "08:00" });
+    // A window that crosses midnight ends after the evening start: it is still today.
+    await page.goto(`${BASE}&ab=23:00-00:30`);
+    await expect
+      .poll(() => lastQuery(requests))
+      .toMatchObject({ datum: PLAN_TODAY, zeit: "23:00", fenster: "90" });
+  };
+  const weekdayPastToday = async ({ page }: { page: Page }) => {
+    const requests = await open(page, `${BASE}&wochentag=do`, {}, LATE);
+    await expect(rows(page).first()).toBeVisible();
+    expect(lastQuery(requests).datum).toBe("2026-11-19");
+    await expect(page.getByText(/· Abfahrt Do\., 19\.11\. 8:00–9:30$/)).toBeVisible();
+  };
+  test("the default day is tomorrow once today's time has passed", tomorrowOncePassed);
+  test("a weekday resolves past today when today's time has passed", weekdayPastToday);
+
+  test.describe("in a browser outside Germany", () => {
+    // The day and the clock are Berlin's, whatever the browser's time zone.
+    test.use({ timezoneId: "America/New_York" });
+    test("the default day is tomorrow once today's time has passed", tomorrowOncePassed);
+    test("a weekday resolves past today when today's time has passed", weekdayPastToday);
   });
 
   test("a weekday link resolves to the next such date inside the feed", async ({ page }) => {
     const requests = await open(page, `${BASE}&wochentag=mo`);
     await expect(rows(page).first()).toBeVisible();
     expect(lastQuery(requests).datum).toBe("2026-11-16");
+    await expect(pressed(page, "Tag", "Wochentag")).toBeVisible();
     await expect(pressed(page, "Wochentag", "Mo")).toBeVisible();
-    await expect(page.getByLabel("Datum")).toHaveValue("2026-11-16");
+    await expect(page.getByLabel("Datum")).toHaveCount(0);
     await expect(page.getByText(/· Abfahrt Mo\., 16\.11\. 8:00–9:30$/)).toBeVisible();
   });
 
-  test("a picked date replaces the weekday", async ({ page }) => {
+  test("switching to Datum takes the resolved date, and a picked date replaces it", async ({
+    page,
+  }) => {
     const requests = await open(page, `${BASE}&wochentag=mo`);
     await expect(rows(page).first()).toBeVisible();
+    await press(page, "Tag", "Datum");
+    await expect(page).toHaveURL(/\?start=8000207&ziel=8000105&datum=2026-11-16$/);
     await page.getByLabel("Datum").fill("2026-11-25");
     await expect(page).toHaveURL(/\?start=8000207&ziel=8000105&datum=2026-11-25$/);
     await expect.poll(() => lastQuery(requests).datum).toBe("2026-11-25");
@@ -190,10 +296,10 @@ test.describe("desktop", () => {
     expect(plannerRequests(requests)).toHaveLength(0);
   });
 
-  test("other pages' keys are dropped, and the planner's links to other pages carry no planner keys", async ({
+  test("other pages' keys and old keys are dropped, and the planner's links to other pages carry no planner keys", async ({
     page,
   }) => {
-    await open(page, `${BASE}&k=p90&von=2026-01&tag=2026-09-15&puffer=8`);
+    await open(page, `${BASE}&k=p90&von=2026-01&tag=2026-09-15&puffer=8&frist=09:15&sort=p90`);
     await expect(page).toHaveURL(/\/planen\?start=8000207&ziel=8000105&puffer=8$/);
     const nav = page.getByRole("navigation", { name: "Hauptnavigation" });
     await expect(nav.getByRole("link", { name: "Karte" })).toHaveAttribute("href", "/karte");
@@ -209,16 +315,17 @@ test.describe("desktop", () => {
     ).toBeVisible();
   });
 
-  test("each row shows times, trains, the sentence and its chips; a merged leg gets one badge per train", async ({
+  test("each row shows times, trains, the typical arrival and its chips; a merged leg gets one badge per train", async ({
     page,
   }) => {
     await open(page);
     const ice = row(page, "8:10");
     await expect(ice).toContainText("9:15");
     await expect(ice).toContainText("ICE 123");
-    await expect(ice).toContainText("typisch 9:18 · 9 von 10 vor 9:31");
+    await expect(ice).toContainText("typisch 9:18");
     await expect(ice).toContainText("✕ 2 %");
     await expect(ice).toContainText("n = 60");
+    await expect(results(page)).not.toContainText("von 10");
     const change = row(page, "8:20");
     await expect(change).toContainText("1 Umstieg");
     await expect(
@@ -229,11 +336,54 @@ test.describe("desktop", () => {
     await expect(merged.getByText("ICE 43", { exact: true })).toBeVisible();
   });
 
+  test("the arrival times line up across the rows", async ({ page }) => {
+    // One departure with a two-digit hour (10:05) beside the 8:xx ones.
+    await open(page, BASE, {
+      verbindungen: (q) => {
+        const v = verbindungenFixture(q);
+        const [none, ice, ...rest] = v.verbindungen;
+        return { ...v, verbindungen: [none, { ...ice, ab: 605, an: 650 }, ...rest] };
+      },
+    });
+    await expect(rows(page)).toHaveCount(6);
+    await expect(row(page, "10:05")).toBeVisible();
+    const edges = (id: string) =>
+      results(page)
+        .getByTestId(id)
+        .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().right)));
+    for (const xs of [await edges("arr"), await edges("dep")]) {
+      expect(xs).toHaveLength(6);
+      expect(new Set(xs).size).toBe(1);
+    }
+  });
+
   test("the transfer chip carries a slack that is not the default", async ({ page }) => {
     await open(page, `${BASE}&puffer=8`);
     await expect(
       row(page, "8:20").getByRole("link", { name: /Umstieg in Koblenz Hbf/ }),
     ).toHaveAttribute("href", "/umstieg?bhf=8000206&puffer=8");
+  });
+
+  test("each row with history draws its past arrivals; later ones pile into the last bin", async ({
+    page,
+  }) => {
+    await open(page, BASE, {
+      verbindungen: (q) => {
+        const v = verbindungenFixture(q);
+        const [none, ice, ...rest] = v.verbindungen;
+        // 26 hours after midnight, far past the axis end.
+        const late = { ...ice, ankuenfte: [...ice.ankuenfte, { an: 1560, anteil: 0.05 }] };
+        return { ...v, verbindungen: [none, late, ...rest] };
+      },
+    });
+    const ice = row(page, "8:10");
+    // 9:17 and 9:19 share a bin, 9:31 has its own, the late arrival is in the last.
+    await expect(bins(ice)).toHaveCount(3);
+    await expect(bins(row(page, "8:20"))).not.toHaveCount(0);
+    const band = (await ice.getByTestId("band").boundingBox())!;
+    const last = (await bins(ice).last().boundingBox())!;
+    expect(last.x + last.width).toBeLessThanOrEqual(band.x + band.width + 1);
+    expect(last.x + last.width).toBeGreaterThan(band.x + band.width - 10);
   });
 
   test("a thin row is hatched and warns; an independent row says how it was estimated", async ({
@@ -242,7 +392,7 @@ test.describe("desktop", () => {
     await open(page);
     const thin = row(page, "8:30");
     await expect(thin).toContainText("◌ Wenig Daten (n = 9), Werte schwanken stark");
-    await expect(thin.getByTestId("band").locator(".hatch")).not.toHaveCount(0);
+    await expect(bins(thin).and(page.locator(".hatch"))).not.toHaveCount(0);
     await expect(row(page, "8:10").getByTestId("band").locator(".hatch")).toHaveCount(0);
     const independent = row(page, "8:40");
     await expect(independent).toContainText(
@@ -251,44 +401,94 @@ test.describe("desktop", () => {
     await expect(row(page, "8:10")).not.toContainText("Geschätzt");
   });
 
-  test("the row without history keeps its plan, has no band and sorts last", async ({ page }) => {
+  test("the row without history keeps its plan, a hatched travel bar without arrivals, and sorts last", async ({
+    page,
+  }) => {
     await open(page);
     await expect(rows(page)).toHaveCount(6);
     const none = rows(page).last();
     await expect(none.getByTestId("dep")).toHaveText("8:05");
     await expect(none).toContainText("9:50");
     await expect(none).toContainText("Keine Vergangenheitsdaten (Baustelle oder anderer Fahrplan)");
-    await expect(none.getByTestId("band")).toHaveCount(0);
+    await expect(bins(none)).toHaveCount(0);
+    await expect(none.getByTestId("band").locator(".hatch")).toHaveCount(1);
   });
 
-  test("the sort select orders the rows, the row without history stays last", async ({ page }) => {
-    await open(page);
-    const deps = results(page).getByTestId("dep");
-    await expect(deps).toHaveText(["8:10", "8:30", "8:20", "9:11", "8:40", "8:05"]);
-    await page.getByLabel("Sortieren").selectOption("ab");
-    await expect(deps).toHaveText(["8:10", "8:20", "8:30", "8:40", "9:11", "8:05"]);
-    await page.getByLabel("Sortieren").selectOption("risiko");
-    await expect(deps).toHaveText(["8:10", "8:30", "9:11", "8:40", "8:20", "8:05"]);
-  });
-
-  test("a deadline draws one line on the shared axis and gives each row its share", async ({
+  test("the sort select orders the rows, thin rows after solid ones, the row without history last", async ({
     page,
   }) => {
-    await open(page, `${BASE}&frist=10:30`);
-    await expect(page.getByTestId("deadline")).toHaveCount(1);
-    await expect(page.getByTestId("deadline")).toHaveText("10:30");
-    await expect(row(page, "8:10")).toContainText("vor 10:30: 95 %");
-    await expect(row(page, "8:20")).toContainText("vor 10:30: 40 %");
-    await expect(page.getByLabel("Sortieren")).toHaveValue("p90");
-    await expect(page.getByText("Frist", { exact: true })).toBeVisible();
-    await expect(page.getByText("Farbe: Anteil vor der Frist")).toBeVisible();
+    await open(page);
+    const deps = results(page).getByTestId("dep");
+    const sort = page.getByLabel("Sortieren");
+    await expect(sort.locator("option")).toHaveText([
+      "Typische Ankunft",
+      "Geringstes Umstiegsrisiko",
+      "Abfahrt",
+    ]);
+    await expect(deps).toHaveText(["8:10", "8:20", "9:11", "8:30", "8:40", "8:05"]);
+    await sort.selectOption("ab");
+    await expect(deps).toHaveText(["8:10", "8:20", "8:30", "8:40", "9:11", "8:05"]);
+    await sort.selectOption("risiko");
+    await expect(deps).toHaveText(["8:10", "9:11", "8:20", "8:30", "8:40", "8:05"]);
   });
 
-  test("with a deadline, no later connection is offered that does no better by it", async ({
+  test("with an arrival time the share in time is offered and is the default sort", async ({
+    page,
+  }) => {
+    await open(page, `${BASE}&an=10:30`, {
+      verbindungen: (q) => {
+        const v = verbindungenFixture(q);
+        return {
+          ...v,
+          verbindungen: v.verbindungen.map((c) =>
+            c.ab === 551 ? { ...c, frist_anteil: 0.99 } : c,
+          ),
+        };
+      },
+    });
+    const sort = page.getByLabel("Sortieren");
+    await expect(sort.locator("option")).toHaveText([
+      "Typische Ankunft",
+      "Anteil rechtzeitig",
+      "Geringstes Umstiegsrisiko",
+      "Abfahrt",
+    ]);
+    await expect(sort).toHaveValue("frist");
+    await expect(results(page).getByTestId("dep")).toHaveText([
+      "9:11",
+      "8:10",
+      "8:20",
+      "8:30",
+      "8:40",
+      "8:05",
+    ]);
+    // The departure drops the arrival time, and with it the sort it alone offers.
+    await page.goto(`${BASE}&an=10:30&sort=median`);
+    await queryMatches(page, /&an=10:30&sort=median$/);
+    await page.goto(`${BASE}&sort=frist`);
+    await expect(page).toHaveURL(/\/planen\?start=8000207&ziel=8000105$/);
+  });
+
+  test("an arrival time draws one line on the shared axis and gives each row its share", async ({
+    page,
+  }) => {
+    await open(page, `${BASE}&an=10:30`);
+    await expect(page.getByTestId("deadline")).toHaveCount(1);
+    await expect(page.getByTestId("deadline")).toHaveText("10:30");
+    await expect(row(page, "8:10")).toContainText("typisch 9:18");
+    await expect(row(page, "8:10")).toContainText("vor 10:30: 95 %");
+    await expect(row(page, "8:20")).toContainText("vor 10:30: 40 %");
+    await expect(page.getByText("Ankunftszeit", { exact: true })).toBeVisible();
+    await expect(page.getByText("Farbe: Anteil vor der Ankunftszeit")).toBeVisible();
+    await expect(page.getByText("planmäßige Fahrzeit", { exact: true })).toBeVisible();
+    await expect(page.getByText("Ankünfte an früheren Tagen", { exact: true })).toBeVisible();
+  });
+
+  test("with an arrival time, no later connection is offered that does no better by it", async ({
     page,
   }) => {
     // The 9:11 train arrives at 10:51, after the deadline, with the same 40 % as the 8:20 row.
-    await open(page, `${BASE}&frist=10:30`);
+    await open(page, `${BASE}&an=10:30`);
     const change = row(page, "8:20");
     await change.getByRole("button", { expanded: false }).click();
     await expect(change.getByRole("region")).toContainText("klappte in 71 %");
@@ -304,7 +504,9 @@ test.describe("desktop", () => {
     await expect(results(page).getByRole("button", { expanded: true })).toHaveCount(1);
   });
 
-  test("a row whose P90 or median failed says so", async ({ page }) => {
+  test("a row whose median failed says so; a failed P90 alone changes nothing", async ({
+    page,
+  }) => {
     await open(page, BASE, {
       verbindungen: (q) => {
         const v = verbindungenFixture(q);
@@ -318,9 +520,8 @@ test.describe("desktop", () => {
         };
       },
     });
-    await expect(row(page, "8:10")).toContainText(
-      "typisch 9:18 · Mehr als 1 von 10 Fahrten scheiterte (Ausfall oder verpasster Anschluss)",
-    );
+    await expect(row(page, "8:10")).toContainText("typisch 9:18");
+    await expect(row(page, "8:10")).not.toContainText("scheiterte");
     await expect(row(page, "8:20")).toContainText("Mehr als die Hälfte der Fahrten scheiterte");
     await expect(row(page, "8:20")).not.toContainText("typisch");
   });
@@ -362,6 +563,17 @@ test.describe("desktop", () => {
       await expect(change.getByRole("region")).toContainText(text);
   });
 
+  test("the meta line names the day type the API counted", async ({ page }) => {
+    // A Thursday that is a public holiday counts as a Sunday.
+    await open(page, BASE, {
+      verbindungen: (q) => ({ ...verbindungenFixture(q), tagestyp: "sonntag" }),
+    });
+    await row(page, "8:10").getByRole("button", { expanded: false }).click();
+    await expect(row(page, "8:10").getByRole("region")).toContainText(
+      "n = 60 Tage · So und Feiertage",
+    );
+  });
+
   test("a time past midnight reads with the next day", async ({ page }) => {
     await open(page, BASE, {
       verbindungen: (q) => {
@@ -371,11 +583,12 @@ test.describe("desktop", () => {
         late.an = 1450;
         late.median = 1452;
         late.p90 = 1460;
+        late.ankuenfte = [{ an: 1452, anteil: 0.9 }];
         return { ...v, verbindungen: [late] };
       },
     });
     await expect(row(page, "8:10")).toContainText("0:10 (+1)");
-    await expect(row(page, "8:10")).toContainText("9 von 10 vor 0:20 (+1)");
+    await expect(row(page, "8:10")).toContainText("typisch 0:12 (+1)");
   });
 
   test("picking Nahverkehr writes g=regional, and the next request asks for regional trains only", async ({
@@ -383,14 +596,20 @@ test.describe("desktop", () => {
   }) => {
     const requests = await open(page);
     await expect(results(page).getByText("ICE 123")).toBeVisible();
-    await page
-      .getByRole("group", { name: "Zuggattungen" })
-      .getByRole("button", { name: "Nahverkehr (Deutschlandticket)" })
-      .click();
+    await press(page, "Zuggattungen", "Nahverkehr");
     await expect(page).toHaveURL(/&g=regional$/);
     await expect.poll(() => lastQuery(requests).kategorien).toBe("regional");
     await expect(rows(page)).toHaveCount(4);
     await expect(results(page).getByText(/^(ICE|IC)\b/)).toHaveCount(0);
+  });
+
+  test("the train types fit one line with the Deutschlandticket hint under them, and so do the weekday chips", async ({
+    page,
+  }) => {
+    await open(page, `${BASE}&wochentag=so`);
+    expect(await lines(group(page, "Zuggattungen"))).toHaveLength(1);
+    await expect(page.getByText("Nahverkehr: mit dem Deutschlandticket nutzbar")).toBeVisible();
+    expect(await lines(group(page, "Wochentag"))).toHaveLength(1);
   });
 
   test("an empty answer offers a wider window, more transfers and all categories", async ({
@@ -506,7 +725,7 @@ test.describe("English", () => {
 
   test("the planner speaks English", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("gleisatlas-lang", "en"));
-    await open(page, `${BASE}&frist=10:30`);
+    await open(page, `${BASE}&an=10:30`);
     await expect(page.getByRole("heading", { name: "Plan a connection", level: 1 })).toBeVisible();
     await expect(page.getByRole("heading", { name: "6 connections" })).toBeVisible();
     const list = page.getByRole("list", { name: "Connections" });
@@ -515,9 +734,21 @@ test.describe("English", () => {
         .getByRole("listitem")
         .filter({ has: page.getByTestId("dep").filter({ hasText: new RegExp(`^${dep}$`) }) });
     await expect(at("8:30")).toContainText("◌ Little data (n = 9), values vary a lot");
-    await expect(at("8:10")).toContainText("9 of 10 before 9:31");
+    await expect(at("8:10")).toContainText("typical 9:18");
     await expect(at("8:10")).toContainText("before 10:30: 95%");
+    await expect(list).not.toContainText("of 10");
+    await expect(page.getByLabel("Arrival by")).toHaveValue("10:30");
     await expect(page.getByText(/^Timetable: gtfs\.de, data by DELFI e\.V\./)).toBeVisible();
+  });
+
+  test("the train types and the weekday chips fit one line in English", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("gleisatlas-lang", "en"));
+    await open(page, `${BASE}&wochentag=so`);
+    const types = page.getByRole("group", { name: "Train types", exact: true });
+    await expect(types.getByRole("button")).toHaveText(["All", "Regional", "Long-distance"]);
+    expect(await lines(types)).toHaveLength(1);
+    await expect(page.getByText("Regional: valid with the Deutschlandticket")).toBeVisible();
+    expect(await lines(page.getByRole("group", { name: "Weekday", exact: true }))).toHaveLength(1);
   });
 });
 
@@ -526,7 +757,7 @@ test.describe("phone", { tag: "@phone" }, () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
   test("results and an expanded row fit 375 px without sideways scroll", async ({ page }) => {
-    await open(page, `${BASE}&frist=10:30`);
+    await open(page, `${BASE}&an=10:30`);
     await expect(rows(page)).toHaveCount(6);
     // The extra options sit in a closed details element on a phone.
     await expect(page.getByText("Weitere Optionen")).toBeVisible();
@@ -539,11 +770,32 @@ test.describe("phone", { tag: "@phone" }, () => {
     expect(box!.height).toBeGreaterThanOrEqual(44);
   });
 
-  test("the band spans the row's full width on a phone", async ({ page }) => {
-    await open(page);
+  test("the band spans the row's full width, and the arrival time's line stays inside it", async ({
+    page,
+  }) => {
+    await open(page, `${BASE}&an=10:30`);
     const band = row(page, "8:10").getByTestId("band");
-    const width = (await band.boundingBox())!.width;
+    const box = (await band.boundingBox())!;
     const full = (await rows(page).first().boundingBox())!.width;
-    expect(width).toBeGreaterThan(full * 0.8);
+    expect(box.width).toBeGreaterThan(full * 0.8);
+    const line = (await band.getByTestId("deadline-line").boundingBox())!;
+    expect(line.y).toBeGreaterThanOrEqual(box.y - 0.5);
+    expect(line.y + line.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
+  });
+
+  test("the prompt, the empty answer and the out-of-plan card fit 375 px", async ({ page }) => {
+    await open(page, "/planen?start=8000207");
+    await expect(page.getByRole("heading", { name: "Start und Ziel wählen" })).toBeVisible();
+    expect(await noScroll(page)).toBe(true);
+    await page.unrouteAll();
+    await mockPlanner(page, { verbindungen: () => EMPTY_VERBINDUNGEN });
+    await page.goto(`${BASE}&g=fern&umstiege=1`);
+    await expect(
+      page.getByRole("heading", { name: "Keine Verbindung im Zeitfenster" }),
+    ).toBeVisible();
+    expect(await noScroll(page)).toBe(true);
+    await page.goto(`${BASE}&datum=2026-11-05`);
+    await expect(page.getByRole("button", { name: /^Nächster Donnerstag/ })).toBeVisible();
+    expect(await noScroll(page)).toBe(true);
   });
 });

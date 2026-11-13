@@ -152,19 +152,20 @@ export const withParam = (key: string, value: string) => (p: URLSearchParams) =>
 
 /** The weekdays of the planner's `wochentag`, Monday first like the API's day 0. */
 export const WEEKDAYS = ["mo", "di", "mi", "do", "fr", "sa", "so"] as const;
-export const PLAN_SORTS = ["median", "p90", "risiko", "ab"] as const;
+export const PLAN_SORTS = ["median", "frist", "risiko", "ab"] as const;
 export type PlanSort = (typeof PLAN_SORTS)[number];
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
-const WINDOW = /^(([01]\d|2[0-3]):[0-5]\d)-(([01]\d|2[0-3]):[0-5]\d)$/;
+/** A time ("08:00") or a window ("08:00-09:30"). */
+const TIME_OR_WINDOW = /^(([01]\d|2[0-3]):[0-5]\d)(-(([01]\d|2[0-3]):[0-5]\d))?$/;
 const STATION = /^\d+$/;
 /** A whole number from `lo` to `hi` as written in the URL, else undefined. */
 const wholeIn = (s: string | null, lo: number, hi: number) =>
   s && /^\d{1,2}$/.test(s) && +s >= lo && +s <= hi ? +s : undefined;
 
 /**
- * The planner's URL keys. `wochentag` and `datum` exclude each other (a date wins); the window
- * is two times and its direction (`ab` or `an` names it), a window of any length so the form can
- * say what is wrong with it. `sort` is undefined for the default, which depends on `frist`.
+ * The planner's URL keys. `wochentag` and `datum` exclude each other (a date wins). The time is
+ * written under `ab` or `an`, which names the direction: one time ("an=10:30", a time point) or a
+ * window ("ab=08:00-09:30"), a window of any length so the form can say what is wrong with it.
+ * `sort` is undefined for the default, which depends on the direction.
  */
 export type Plan = {
   start?: string;
@@ -172,37 +173,30 @@ export type Plan = {
   wochentag?: (typeof WEEKDAYS)[number];
   datum?: string;
   bezug: "ab" | "an";
-  von: string;
-  bis: string;
+  /** The time point, or the window's start. */
+  zeit: string;
+  /** The window's end; undefined for a time point. */
+  bis?: string;
   g?: "regional" | "fern";
   umstiege: number;
   puffer: number;
-  frist?: string;
   sort?: PlanSort;
 };
 export const PLAN_DEFAULTS = {
   bezug: "ab",
-  von: "08:00",
-  bis: "09:30",
+  zeit: "08:00",
   umstiege: 2,
   puffer: 5,
 } as const;
 /** The keys only the planner pages use; links from them to other pages leave these out. */
-const PLAN_KEYS = [
-  "start",
-  "ziel",
-  "wochentag",
-  "datum",
-  "ab",
-  "an",
-  "umstiege",
-  "puffer",
-  "frist",
-  "sort",
-];
+const PLAN_KEYS = ["start", "ziel", "wochentag", "datum", "ab", "an", "umstiege", "puffer", "sort"];
 
-/** The sort a planner shows without a `sort` key: the safest arrival once a deadline is set. */
-export const defaultSort = (frist?: string): PlanSort => (frist ? "p90" : "median");
+/** The sort a planner shows without a `sort` key: the share in time once there is an arrival time. */
+export const defaultSort = (bezug: Plan["bezug"]): PlanSort =>
+  bezug === "an" ? "frist" : "median";
+/** A sort the page offers and that is not the default, else undefined: `frist` needs an arrival time. */
+const chosenSort = (sort: PlanSort | undefined, bezug: Plan["bezug"]) =>
+  sort === defaultSort(bezug) || (sort === "frist" && bezug === "ab") ? undefined : sort;
 
 /** Reads the planner's keys; unknown values fall back to the default, other pages' keys are ignored. */
 export function readPlan(p: URLSearchParams): Plan {
@@ -210,68 +204,76 @@ export function readPlan(p: URLSearchParams): Plan {
   const ziel = p.get("ziel");
   const datum = p.get("datum");
   const g = p.get("g");
-  const frist = p.get("frist");
-  const sort = PLAN_SORTS.find((s) => s === p.get("sort"));
-  // An arrival window wins when both are written.
-  const an = WINDOW.exec(p.get("an") ?? "");
-  const ab = WINDOW.exec(p.get("ab") ?? "");
-  const window = an ?? ab;
+  // An arrival wins when both are written.
+  const an = TIME_OR_WINDOW.exec(p.get("an") ?? "");
+  const time = an ?? TIME_OR_WINDOW.exec(p.get("ab") ?? "");
+  const bezug = an ? "an" : "ab";
   return {
     start: start && STATION.test(start) ? start : undefined,
     ziel: ziel && STATION.test(ziel) ? ziel : undefined,
     datum: validDay(datum) ? datum : undefined,
     wochentag: validDay(datum) ? undefined : WEEKDAYS.find((d) => d === p.get("wochentag")),
-    bezug: an ? "an" : "ab",
-    von: window ? window[1] : PLAN_DEFAULTS.von,
-    bis: window ? window[3] : PLAN_DEFAULTS.bis,
+    bezug,
+    zeit: time ? time[1] : PLAN_DEFAULTS.zeit,
+    bis: time?.[4],
     g: g === "regional" || g === "fern" ? g : undefined,
     umstiege: wholeIn(p.get("umstiege"), 0, 3) ?? PLAN_DEFAULTS.umstiege,
     puffer: wholeIn(p.get("puffer"), 0, 30) ?? PLAN_DEFAULTS.puffer,
-    frist: frist && HHMM.test(frist) ? frist : undefined,
-    sort: sort === defaultSort(frist && HHMM.test(frist) ? frist : undefined) ? undefined : sort,
+    sort: chosenSort(
+      PLAN_SORTS.find((s) => s === p.get("sort")),
+      bezug,
+    ),
   };
 }
 
 /** The planner's keys in a fixed order, each without its default. */
 export function writePlan(f: Plan): URLSearchParams {
-  const window = `${f.von}-${f.bis}`;
-  const plain =
-    f.bezug === PLAN_DEFAULTS.bezug && f.von === PLAN_DEFAULTS.von && f.bis === PLAN_DEFAULTS.bis;
+  const time = f.bis ? `${f.zeit}-${f.bis}` : f.zeit;
+  const plain = f.bezug === PLAN_DEFAULTS.bezug && time === PLAN_DEFAULTS.zeit;
   const keys = {
     start: f.start,
     ziel: f.ziel,
     wochentag: f.datum ? undefined : f.wochentag,
     datum: f.datum,
-    ab: f.bezug === "ab" && !plain ? window : undefined,
-    an: f.bezug === "an" ? window : undefined,
+    ab: f.bezug === "ab" && !plain ? time : undefined,
+    an: f.bezug === "an" ? time : undefined,
     g: f.g,
     umstiege: f.umstiege === PLAN_DEFAULTS.umstiege ? undefined : String(f.umstiege),
     puffer: f.puffer === PLAN_DEFAULTS.puffer ? undefined : String(f.puffer),
-    frist: f.frist,
-    sort: f.sort === defaultSort(f.frist) ? undefined : f.sort,
+    sort: chosenSort(f.sort, f.bezug),
   };
   return new URLSearchParams(Object.entries(keys).filter((e): e is [string, string] => !!e[1]));
 }
 
 /** URL updater for the planner's keys. */
-export const withPlan = (change: Partial<Plan>) => (p: URLSearchParams) =>
-  writePlan({ ...readPlan(p), ...change });
+/** A change of the planner's keys; a function reads the current URL, not the last render. */
+export type PlanChange = Partial<Plan> | ((f: Plan) => Partial<Plan>);
+export const withPlan = (change: PlanChange) => (p: URLSearchParams) => {
+  const f = readPlan(p);
+  return writePlan({ ...f, ...(typeof change === "function" ? change(f) : change) });
+};
 
-/** The transfer page's keys: a station and the slack. */
-export type Transfer = { bhf?: string; puffer: number };
+/** The transfer page's keys: a station, the slack, and optionally an arriving line and a train type. */
+export type Transfer = { bhf?: string; puffer: number; linie?: string; g?: "regional" | "fern" };
 
 export function readTransfer(p: URLSearchParams): Transfer {
   const bhf = p.get("bhf");
+  const linie = p.get("linie");
+  const g = p.get("g");
   return {
     bhf: bhf && STATION.test(bhf) ? bhf : undefined,
     puffer: wholeIn(p.get("puffer"), 0, 30) ?? PLAN_DEFAULTS.puffer,
+    linie: linie && linie.length <= MAX_LINE_ID ? linie : undefined,
+    g: g === "regional" || g === "fern" ? g : undefined,
   };
 }
 
-export function writeTransfer({ bhf, puffer }: Transfer): URLSearchParams {
+export function writeTransfer({ bhf, puffer, linie, g }: Transfer): URLSearchParams {
   const p = new URLSearchParams();
   if (bhf) p.set("bhf", bhf);
   if (puffer !== PLAN_DEFAULTS.puffer) p.set("puffer", String(puffer));
+  if (linie) p.set("linie", linie);
+  if (g) p.set("g", g);
   return p;
 }
 
