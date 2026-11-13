@@ -354,6 +354,11 @@ class Umstieg(BaseModel):
     p95: float | None
 
 
+class Ankunft(BaseModel):
+    an: int  # actual arrival, minutes since the date's midnight
+    anteil: float  # share of n (days, or combinations) that arrived then
+
+
 class Verbindung(BaseModel):
     ab: int  # planned departure of the first train, minutes since the date's midnight
     an: int  # planned arrival of the last train
@@ -368,18 +373,23 @@ class Verbindung(BaseModel):
     puenktlich: float | None  # share of days arriving less than 6 minutes late
     frist_anteil: float | None  # share of days arriving by `frist`; None without a deadline
     wechsel: list[Umstieg]  # one per change, in travel order
+    # the actual arrivals by minute; the shares sum to 1 minus the cancelled and failed share
+    ankuenfte: list[Ankunft]
 
 
 class Verbindungen(BaseModel):
     datum: date
     stichprobe_von: date | None  # first and last past day behind the statistics; None without
     stichprobe_bis: date | None
+    tagestyp: Literal["werktag", "samstag", "sonntag"]  # nationwide holidays count as sonntag
     verbindungen: list[Verbindung]  # by departure
 
 
 class Umstiegszeit(BaseModel):
     bhf: str
     umstieg_min: int
+    linie: str | None  # the filters of the request
+    kategorie: Literal["fern", "regional"] | None
     n: int  # arrivals counted, cancelled stops left out
     p80: float  # planned change in minutes that would have sufficed on 80, 90 and 95 % of arrivals
     p90: float

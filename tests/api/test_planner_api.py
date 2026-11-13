@@ -178,6 +178,37 @@ def test_every_connection_of_a_relation_with_a_change_in_90_minutes_has_its_risk
     assert second["wechsel"] == [{"risiko": 0.0, "p80": 5.0, "p90": 5.0, "p95": 5.0}]
 
 
+def test_the_arrivals_of_a_connection_are_its_distribution_and_agree_with_the_median(
+    planner: TestClient,
+):
+    first, second = verbindungen(planner)["verbindungen"]
+    # 10:00 (12 days), 10:03 (2), 10:10 (1)
+    assert [(a["an"], a["anteil"]) for a in first["ankuenfte"]] == [
+        (600, pytest.approx(12 / 15)),
+        (603, pytest.approx(2 / 15)),
+        (610, pytest.approx(1 / 15)),
+    ]
+    assert sum(a["anteil"] for a in first["ankuenfte"]) == pytest.approx(1.0)
+    assert first["ankuenfte"][0]["an"] == first["median"]
+    # the cancelled day is no arrival
+    assert [(a["an"], a["anteil"]) for a in second["ankuenfte"]] == [(630, pytest.approx(14 / 15))]
+    assert sum(a["anteil"] for a in second["ankuenfte"]) == pytest.approx(
+        1 - second["ausfallrisiko"]
+    )
+
+
+def test_the_day_type_of_the_date_counts_a_nationwide_holiday_as_a_sunday(planner: TestClient):
+    holiday = "2026-12-25"  # a Friday
+    plan = pl.read_parquet(main.PLAN_FAHRTEN_PATH)
+    plan.with_columns(tage=pl.lit([date(2026, 11, 16), date(2026, 12, 25)])).write_parquet(
+        main.PLAN_FAHRTEN_PATH
+    )
+    assert verbindungen(planner)["tagestyp"] == "werktag"
+    body = verbindungen(planner, datum=holiday)
+    assert body["tagestyp"] == "sonntag"
+    assert [c["ankuenfte"] for c in body["verbindungen"]] == [[], []]  # no earlier Sunday
+
+
 def test_without_a_deadline_the_share_is_empty_and_a_smaller_slack_changes_the_change_times(
     planner: TestClient,
 ):
@@ -237,6 +268,7 @@ def test_a_relation_without_a_connection_is_an_empty_list(planner: TestClient):
         "datum": DATUM,
         "stichprobe_von": None,
         "stichprobe_bis": None,
+        "tagestyp": "werktag",
         "verbindungen": [],
     }
 
@@ -288,9 +320,64 @@ def test_the_change_time_at_a_station_covers_80_90_and_95_percent_of_the_arrival
     # 7, 9, 15, 25; the cancelled arrival and the departure-only stop are left out
     r = planner.get("/umstiegszeit", params={"bhf": D})
     assert r.status_code == 200
-    assert r.json() == {"bhf": D, "umstieg_min": 5, "n": 11, "p80": 9.0, "p90": 15.0, "p95": 25.0}
+    assert r.json() == {
+        "bhf": D,
+        "umstieg_min": 5,
+        "linie": None,
+        "kategorie": None,
+        "n": 11,
+        "p80": 9.0,
+        "p90": 15.0,
+        "p95": 25.0,
+    }
     r = planner.get("/umstiegszeit", params={"bhf": D, "umstieg_min": 10})
-    assert r.json() == {"bhf": D, "umstieg_min": 10, "n": 11, "p80": 14.0, "p90": 20.0, "p95": 30.0}
+    assert r.json() == {
+        "bhf": D,
+        "umstieg_min": 10,
+        "linie": None,
+        "kategorie": None,
+        "n": 11,
+        "p80": 14.0,
+        "p90": 20.0,
+        "p95": 30.0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("params", "n"),
+    [
+        ({}, 46),  # RE 2 (16 arrivals), IC 2 (15) and RE 7 (15) arrive at C
+        ({"linie": "RE2:B2"}, 16),
+        ({"linie": "IC2:B2"}, 15),
+        ({"kategorie": "fern"}, 15),
+        ({"kategorie": "regional"}, 31),
+        ({"linie": "IC2:B2", "kategorie": "fern"}, 15),
+    ],
+)
+def test_the_change_time_can_be_narrowed_to_a_line_or_a_category(planner: TestClient, params, n):
+    r = planner.get("/umstiegszeit", params={"bhf": C, **params})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["n"] == n
+    assert (body["linie"], body["kategorie"]) == (params.get("linie"), params.get("kategorie"))
+
+
+@pytest.mark.parametrize(
+    ("params", "status"),
+    [
+        ({"linie": "XX9:Z"}, 404),  # an unknown line
+        ({"linie": "IC2:B2", "kategorie": "regional"}, 404),  # no arrival left
+        ({"kategorie": "bus"}, 422),
+        ({"linie": ""}, 422),
+        ({"linie": "x" * 200}, 404),  # the longest id the line page takes
+        ({"linie": "x" * 201}, 422),
+        ({"linie": "RE2\n:B2"}, 422),  # a control character
+    ],
+)
+def test_a_bad_or_empty_narrowing_of_the_change_time_is_answered_with_404_or_422(
+    planner: TestClient, params, status
+):
+    assert planner.get("/umstiegszeit", params={"bhf": C, **params}).status_code == status
 
 
 @pytest.mark.parametrize(

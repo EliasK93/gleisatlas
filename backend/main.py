@@ -26,6 +26,7 @@ from backend.models import (
     Abschnitt,
     AbschnittLinie,
     AbschnittsRangliste,
+    Ankunft,
     Cell,
     Datenstand,
     Day,
@@ -71,7 +72,7 @@ from core.connections import Connection, find_connections
 from core.normal import FLOORS, deviation_class, normal, reference_days
 from core.periods import full_coverage_start, local_time, timetable_changes
 from core.rankings import Metric, counted, higher_is_better, rank
-from core.replay import ReplayStats, replay
+from core.replay import ReplayStats, day_type, replay
 from core.replay import umstiegszeit as station_transfer
 from core.search import line_hits, norm
 from core.stations import LAND_CODES
@@ -1811,6 +1812,7 @@ def replay_rows(gruppen: Gruppen, evas: Iterable[str]) -> pl.DataFrame:
 
 
 HHMM = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+NO_CONTROL = r"^[^\x00-\x1f\x7f]+$"
 
 
 def minutes(hhmm: str) -> int:
@@ -1884,7 +1886,13 @@ def verbindungen(
         kategorien=kategorien,
     )
     if not found:
-        return Verbindungen(datum=datum, stichprobe_von=None, stichprobe_bis=None, verbindungen=[])
+        return Verbindungen(
+            datum=datum,
+            stichprobe_von=None,
+            stichprobe_bis=None,
+            tagestyp=day_type(datum),
+            verbindungen=[],
+        )
     evas = {e for c in found for leg in c.legs for e in (leg.ab_eva, leg.an_eva)}
     stats = replay(
         found,
@@ -1905,6 +1913,7 @@ def verbindungen(
         datum=datum,
         stichprobe_von=min(days, default=None),
         stichprobe_bis=max(days, default=None),
+        tagestyp=day_type(datum),
         verbindungen=[
             Verbindung(
                 ab=c.ab,
@@ -1933,6 +1942,7 @@ def verbindungen(
                 wechsel=[
                     Umstieg(risiko=t.risk, p80=t.p80, p90=t.p90, p95=t.p95) for t in s.transfers
                 ],
+                ankuenfte=[Ankunft(an=a, anteil=share) for a, share in s.arrivals],
             )
             for c, s, lines in rows
         ],
@@ -1943,15 +1953,32 @@ def verbindungen(
 def umstiegszeit(
     bhf: Annotated[str, Query(pattern=DIGITS)],
     umstieg_min: Annotated[int, Query(ge=0, le=30)] = 5,
+    linie: Annotated[str | None, Query(min_length=1, max_length=200, pattern=NO_CONTROL)] = None,
+    kategorie: Literal["fern", "regional"] | None = None,
 ) -> Umstiegszeit:
     """The change time at a station that would have sufficed on 80, 90 and 95 % of the arrivals
-    of the last 120 days."""
+    of the last 120 days; `linie` (a line id of the replay table) and `kategorie` keep only the
+    arrivals of that line or category."""
     refresh_planner()
     require(REPLAY_PATH, GRUPPEN_PATH)
     gruppen = _gruppen(files_of(GRUPPEN_PATH))
-    found = station_transfer(replay_rows(gruppen, [bhf]), bhf, gruppen.table, umstieg_min)
+    found = station_transfer(
+        replay_rows(gruppen, [bhf]),
+        bhf,
+        gruppen.table,
+        umstieg_min,
+        linie=linie,
+        kategorie=kategorie,
+    )
     if found.p80 is None or found.p90 is None or found.p95 is None:
         raise HTTPException(status_code=404, detail="No arrivals at that station")
     return Umstiegszeit(
-        bhf=bhf, umstieg_min=umstieg_min, n=found.n, p80=found.p80, p90=found.p90, p95=found.p95
+        bhf=bhf,
+        umstieg_min=umstieg_min,
+        linie=linie,
+        kategorie=kategorie,
+        n=found.n,
+        p80=found.p80,
+        p90=found.p90,
+        p95=found.p95,
     )

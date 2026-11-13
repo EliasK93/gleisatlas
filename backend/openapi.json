@@ -1469,7 +1469,7 @@
   "/umstiegszeit": {
    "get": {
     "summary": "Umstiegszeit",
-    "description": "The change time at a station that would have sufficed on 80, 90 and 95 % of the arrivals\nof the last 120 days.",
+    "description": "The change time at a station that would have sufficed on 80, 90 and 95 % of the arrivals\nof the last 120 days; `linie` (a line id of the replay table) and `kategorie` keep only the\narrivals of that line or category.",
     "operationId": "getUmstiegszeit",
     "parameters": [
      {
@@ -1492,6 +1492,45 @@
        "minimum": 0,
        "default": 5,
        "title": "Umstieg Min"
+      }
+     },
+     {
+      "name": "linie",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 200,
+         "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Linie"
+      }
+     },
+     {
+      "name": "kategorie",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "fern",
+          "regional"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kategorie"
       }
      }
     ],
@@ -1632,6 +1671,24 @@
      "beste"
     ],
     "title": "AbschnittsRangliste"
+   },
+   "Ankunft": {
+    "properties": {
+     "an": {
+      "type": "integer",
+      "title": "An"
+     },
+     "anteil": {
+      "type": "number",
+      "title": "Anteil"
+     }
+    },
+    "type": "object",
+    "required": [
+     "an",
+     "anteil"
+    ],
+    "title": "Ankunft"
    },
    "Cell": {
     "properties": {
@@ -3803,6 +3860,32 @@
       "type": "integer",
       "title": "Umstieg Min"
      },
+     "linie": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Linie"
+     },
+     "kategorie": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "fern",
+         "regional"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kategorie"
+     },
      "n": {
       "type": "integer",
       "title": "N"
@@ -3824,6 +3907,8 @@
     "required": [
      "bhf",
      "umstieg_min",
+     "linie",
+     "kategorie",
      "n",
      "p80",
      "p90",
@@ -3965,6 +4050,13 @@
       },
       "type": "array",
       "title": "Wechsel"
+     },
+     "ankuenfte": {
+      "items": {
+       "$ref": "#/components/schemas/Ankunft"
+      },
+      "type": "array",
+      "title": "Ankuenfte"
      }
     },
     "type": "object",
@@ -3981,7 +4073,8 @@
      "ausfallrisiko",
      "puenktlich",
      "frist_anteil",
-     "wechsel"
+     "wechsel",
+     "ankuenfte"
     ],
     "title": "Verbindung"
    },
@@ -4016,6 +4109,15 @@
       ],
       "title": "Stichprobe Bis"
      },
+     "tagestyp": {
+      "type": "string",
+      "enum": [
+       "werktag",
+       "samstag",
+       "sonntag"
+      ],
+      "title": "Tagestyp"
+     },
      "verbindungen": {
       "items": {
        "$ref": "#/components/schemas/Verbindung"
@@ -4029,6 +4131,7 @@
      "datum",
      "stichprobe_von",
      "stichprobe_bis",
+     "tagestyp",
      "verbindungen"
     ],
     "title": "Verbindungen"

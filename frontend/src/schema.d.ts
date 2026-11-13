@@ -332,7 +332,8 @@ export interface paths {
         /**
          * Umstiegszeit
          * @description The change time at a station that would have sufficed on 80, 90 and 95 % of the arrivals
-         *     of the last 120 days.
+         *     of the last 120 days; `linie` (a line id of the replay table) and `kategorie` keep only the
+         *     arrivals of that line or category.
          */
         get: operations["getUmstiegszeit"];
         put?: never;
@@ -383,6 +384,13 @@ export interface components {
             schlechteste: components["schemas"]["RanglistenAbschnitt"][];
             /** Beste */
             beste: components["schemas"]["RanglistenAbschnitt"][];
+        };
+        /** Ankunft */
+        Ankunft: {
+            /** An */
+            an: number;
+            /** Anteil */
+            anteil: number;
         };
         /** Cell */
         Cell: {
@@ -995,6 +1003,10 @@ export interface components {
             bhf: string;
             /** Umstieg Min */
             umstieg_min: number;
+            /** Linie */
+            linie: string | null;
+            /** Kategorie */
+            kategorie: ("fern" | "regional") | null;
             /** N */
             n: number;
             /** P80 */
@@ -1045,6 +1057,8 @@ export interface components {
             frist_anteil: number | null;
             /** Wechsel */
             wechsel: components["schemas"]["Umstieg"][];
+            /** Ankuenfte */
+            ankuenfte: components["schemas"]["Ankunft"][];
         };
         /** Verbindungen */
         Verbindungen: {
@@ -1057,6 +1071,11 @@ export interface components {
             stichprobe_von: string | null;
             /** Stichprobe Bis */
             stichprobe_bis: string | null;
+            /**
+             * Tagestyp
+             * @enum {string}
+             */
+            tagestyp: "werktag" | "samstag" | "sonntag";
             /** Verbindungen */
             verbindungen: components["schemas"]["Verbindung"][];
         };
@@ -1681,6 +1700,8 @@ export interface operations {
             query: {
                 bhf: string;
                 umstieg_min?: number;
+                linie?: string | null;
+                kategorie?: ("fern" | "regional") | null;
             };
             header?: never;
             path?: never;
