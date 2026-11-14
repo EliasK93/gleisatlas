@@ -799,7 +799,7 @@ test("the sidebar has no Verspätungsketten item any more", async ({ page, isMob
   await mockApi(page);
   await page.goto(LINE_PATH);
   const nav = page.getByRole("navigation", { name: "Hauptnavigation" });
-  await expect(nav.getByText("Gespeicherte Fahrten")).toBeVisible();
+  await expect(nav.getByText("Umstieg prüfen")).toBeVisible();
   await expect(nav.getByText("Verspätungsketten")).toHaveCount(0);
 });
 

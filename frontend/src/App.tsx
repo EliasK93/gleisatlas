@@ -124,11 +124,6 @@ function Shell() {
           <Group label="nav.plan" />
           <PlanLink icon="route" label="nav.connection" to={PLANEN} />
           <PlanLink icon="xfer" label="nav.transfer" to={UMSTIEG} />
-          <Group label="nav.later" />
-          <Soon icon="star" label="nav.saved" />
-          <div className="mt-auto border-t border-border pt-3 text-[13px]">
-            <Soon icon="info" label="nav.method" />
-          </div>
         </nav>
         <ThemeSwitch className="hidden px-2.5 pt-2 md:block" />
         <LangSwitch className="hidden px-2.5 pt-2 md:block" />
@@ -307,9 +302,7 @@ function MorePage() {
       <PageTitle className="mb-3">{t("nav.more")}</PageTitle>
       <div className="card flex flex-col gap-0.5 p-2">
         <PlanLink icon="xfer" label="nav.transfer" to={UMSTIEG} />
-        <Soon icon="info" label="nav.method" />
         <PlanLink icon="route" label="nav.connection" to={PLANEN} />
-        <Soon icon="star" label="nav.saved" />
       </div>
       <ThemeSwitch className="card mt-4" />
       <LangSwitch className="card mt-4" />

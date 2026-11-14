@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { mockApi } from "./fixtures";
 
-const UNBUILT = ["Verbindung planen", "Umstieg prüfen", "So liest man die Zahlen"];
+const UNBUILT = ["Verbindung planen", "Umstieg prüfen"];
+const REMOVED = ["Gespeicherte Fahrten", "So liest man die Zahlen", "Verspätungsursachen"];
 
 test.beforeEach(async ({ page }) => {
   await mockApi(page);
@@ -136,7 +137,9 @@ test("Inter is loaded", async ({ page }) => {
 test.describe("desktop", () => {
   test.skip(({ isMobile }) => isMobile, "desktop layout");
 
-  test("sidebar marks the current page and shows unbuilt pages as 'bald'", async ({ page }) => {
+  test("sidebar marks the current page and shows the planner without plan dates as 'bald'", async ({
+    page,
+  }) => {
     await page.goto("/muster/heatmap?g=fern");
     const nav = page.getByRole("navigation", { name: "Hauptnavigation" });
     const current = nav.getByRole("link", { name: "Wochentag × Uhrzeit" });
@@ -147,6 +150,9 @@ test.describe("desktop", () => {
       await expect(nav.getByText(name, { exact: true })).toBeVisible();
       await expect(page.getByRole("link", { name })).toHaveCount(0);
     }
+    for (const name of REMOVED) await expect(nav.getByText(name)).toHaveCount(0);
+    // The "Bald" group is gone; the lowercase "bald" tags of the planner entries stay.
+    await expect(nav.getByText("Bald", { exact: true })).toHaveCount(0);
     const note = page.getByTestId("data-note");
     await expect(note.getByText("Datenstand: Sept. 2026 · 5.219 Bahnhöfe")).toBeVisible();
     await expect(note).toContainText("Kein Angebot der Deutschen Bahn");
@@ -266,6 +272,7 @@ test.describe("mobile", { tag: "@phone" }, () => {
     // Verbindung planen moved here from the tab bar; Live-Lage is built and has its own tab.
     await expect(main.getByText("Verbindung planen", { exact: true })).toBeVisible();
     await expect(main.getByText("Live-Lage")).toHaveCount(0);
+    for (const name of REMOVED) await expect(main.getByText(name)).toHaveCount(0);
     const note = main.getByTestId("data-note");
     await expect(note.getByText("Datenstand: Sept. 2026 · 5.219 Bahnhöfe")).toBeVisible();
     await expect(note).toContainText("Kein Angebot der Deutschen Bahn");
