@@ -11,6 +11,7 @@ import {
   ErrorBanner,
   FILL,
   linePath,
+  PLANEN,
   PRIMARY,
   Pulse,
   show,
@@ -50,6 +51,7 @@ export function StationPanel({
   const name = station?.name ?? lookup.data?.name ?? t("filter.eva", { eva });
   const tiles = station && METRICS.map((m) => ({ m, ...show(m, station, name) }));
   const [onTime, , bad] = tiles ?? [];
+  const planned = !!useDatenstand().data?.plan_letzter_tag;
 
   // shortcut: fixed-height bottom sheet without drag or snap levels (design.md 2.1); add when users ask
   return (
@@ -135,10 +137,19 @@ export function StationPanel({
         <Link to={{ pathname: stationPath(eva), search }} className={PRIMARY}>
           {t("map.details")}
         </Link>
-        <span className="inline-flex h-[34px] items-center gap-1.5 px-2 font-medium text-text-2 opacity-55">
-          {t("map.fromHere")}
-          <SoonTag />
-        </span>
+        {planned ? (
+          <Link
+            to={{ pathname: PLANEN, search: `start=${eva}` }}
+            className="inline-flex h-[34px] items-center gap-1.5 px-2 font-medium text-text-2 hover:text-text"
+          >
+            {t("map.fromHere")}
+          </Link>
+        ) : (
+          <span className="inline-flex h-[34px] items-center gap-1.5 px-2 font-medium text-text-2 opacity-55">
+            {t("map.fromHere")}
+            <SoonTag />
+          </span>
+        )}
       </div>
 
       {/* After the actions, so they stay in view on a phone. Line values are monthly, and the day

@@ -706,6 +706,15 @@ test.describe("desktop", () => {
     );
   });
 
+  test("the map's station panel links to the planner when the plan dates exist", async ({
+    page,
+  }) => {
+    await open(page, "/karte?bhf=8000207");
+    await expect(
+      page.getByRole("complementary").getByRole("link", { name: "Verbindung ab hier" }),
+    ).toHaveAttribute("href", "/planen?start=8000207");
+  });
+
   test("without the plan dates a planner link says the planner is not available", async ({
     page,
   }) => {
