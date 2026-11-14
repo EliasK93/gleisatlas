@@ -150,7 +150,11 @@ Not planned yet; further ideas and details in SPEC 3.1 and 3.4.
 - Line data on Live-Lage: the collector keeps the line, so Live-Lage can show the worst lines today nationwide and per state (pooled over the 131 stations) and a station's lines as plain counts; with `fahrten.parquet` that reaches 28 days back. Measured on 28 days: by noon about 110 lines a day reach 50 stops pooled, a station has a median of 4 lines with 15 stops (7 for the whole day), long-distance trains are single-train lines and need grouping. If taken up, it goes before the image-registry deploy, so one deploy checks the changed collector.
 - Maybe: an hour curve of the shown day in the Germany or state card of Live-Lage, against the normal's same hours. Only if it adds something the Zeitverlauf and the heatmap do not already show; otherwise drop it.
 - On the daily series: a calendar view, marked holidays and strikes, the 10 worst and best days.
-- Weather correlation on the daily series (DWD Open Data or Meteostat).
+- A page "Verspätungsursachen": DB's official reason codes, which the Timetables API's change data carries as messages and which `pipeline/raw.py` and the collector read but drop today (first measure how often a delayed or cancelled train carries a code and how far back the raw responses go), next to weather (DWD Open Data or Meteostat, licence to check) and strikes (a hand-kept event list).
+- A review for new users: which pages, figures or terms are confusing or not explained.
+- Live-Lage: the state outlines are less detailed than the Germany outline, so their edges do not line up.
+- Rankings: "Rekorde" sits as a tab next to Linien, Abschnitte and Bahnhöfe although it is a different kind of list; find it another place.
+- Rankings Bahnhöfe: a filter for a minimum number of distinct trains, so small stations whose large n comes from one S-Bahn line do not lead the worst list.
 - A comparison with the official DB punctuality figures.
 - A passenger-rights calculator: how often a station, line or connection reaches 60 or 120 minutes.
 - Lines that cross the border marked as "section in Germany".

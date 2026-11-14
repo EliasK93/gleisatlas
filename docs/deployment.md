@@ -341,6 +341,7 @@ Not in this log: page views of the web app (Static Web Apps Free has no access l
 
 - A custom domain, which would replace the default hostnames and keep the CSP's `connect-src` host stable across redeploys.
 - Deploying from GitHub Actions (OIDC to Azure) instead of by the script, once the script has settled.
+- The region: Sweden Central was taken because West Europe rejected the new subscription and Germany West Central had no capacity for a new Container Apps environment (§3). Check whether either takes the subscription now, and the Static Web App in West Europe instead of East US 2. A move means a teardown and a fresh deploy (a resource group's region cannot change) and a new wildcard in the CSP's `connect-src`.
 
 ## 8 Known shortcuts
 

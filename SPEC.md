@@ -67,13 +67,14 @@ Timetable apps (bahn.de, DB Navigator) optimise for the connection that is *sche
 - No public transport (subway, tram, bus), no walking paths between stations, no transport-association data.
 - No prices, no booking, no ticket logic.
 - No user accounts, no multi-user, no push notifications.
+- The web app stores no user data and collects none; only the theme and language choice stay in the browser.
 - No ML prediction models in v1 – purely empirical statistics. (Models are a later idea.)
 - No raw-data hosting in the cloud – only aggregates are deployed.
 - No guarantee or liability statements; the note "historical statistics, no forecast" appears in the UI.
 
 ### 3.4 Idea backlog (open, unprioritised)
 
-On the daily time series (v0.3): a calendar view, marked events (weather, holidays, strikes) and the 10 worst and best days; this is where the weather correlation (F6) would live · passenger-rights calculator (how often ≥ 60/120 min) · calendar export of the chosen connection · effect of timetable changes / construction work · holiday effects · compare regional vs. long-distance for the same relation · cause statistics (if a data source provides them) · records independent of delays: stations with the most/fewest stops, lines or trains per hour, lines with the most/fewest stops (needs a minimum sample, since one-off trains fill the "fewest" lists) · cross-border trains: the source only has German stations, so a train abroad ends at the border and its line names the last German station; marking such lines as "section in Germany" is small, the full run would need an own collector against foreign sources (see 3.3). On hold: a personal trip log with its own balance, and a saved "recurring trip" with a weekly report. Further ideas are welcome: add new items here, do not build them directly.
+On the daily time series (v0.3): a calendar view, marked events (weather, holidays, strikes) and the 10 worst and best days; this is where the weather correlation (F6) would live · passenger-rights calculator (how often ≥ 60/120 min) · calendar export of the chosen connection · effect of timetable changes / construction work · holiday effects · compare regional vs. long-distance for the same relation · cause statistics (if a data source provides them) · records independent of delays: stations with the most/fewest stops, lines or trains per hour, lines with the most/fewest stops (needs a minimum sample, since one-off trains fill the "fewest" lists) · cross-border trains: the source only has German stations, so a train abroad ends at the border and its line names the last German station; marking such lines as "section in Germany" is small, the full run would need an own collector against foreign sources (see 3.3). Further ideas are welcome: add new items here, do not build them directly.
 
 ---
 

@@ -1,6 +1,6 @@
 # Gleisatlas – Design Concept
 
-> **Note:** Light and dark mode are both implemented; the dark values in section 3.1 are the mockup's, except `--text-3`, which is lightened for contrast (see [theme-and-language.md](theme-and-language.md)). The mockup mixes light and dark areas in places; the light token set in section 3.1 is authoritative. UI strings are quoted in German as they appear in the app; the app also has an English catalog. The implementation deviates where the feature docs record a decision: Inter is bundled instead of loaded from a CDN, there is no component library (the "shadcn/ui basis" cells), and the URL keys are those of [app-shell.md](app-shell.md) §2. The planner's form and rows follow [planner.md](planner.md) §3 and §4: one time or a window instead of the deadline field, a histogram of the past arrivals instead of the median and P90 bars, the dot plot and the whisker left out. Clickable mockup with fake data: [design/mockup.html](design/mockup.html).
+> **Note:** Light and dark mode are both implemented; the dark values in section 3.1 are the mockup's, except `--text-3`, which is lightened for contrast (see [theme-and-language.md](theme-and-language.md)). The mockup mixes light and dark areas in places; the light token set in section 3.1 is authoritative. UI strings are quoted in German as they appear in the app; the app also has an English catalog. The implementation deviates where the feature docs record a decision: Inter is bundled instead of loaded from a CDN, there is no component library (the "shadcn/ui basis" cells), and the URL keys are those of [app-shell.md](app-shell.md) §2. The planner's form and rows follow [planner.md](planner.md) §3 and §4: one time or a window instead of the deadline field, a histogram of the past arrivals instead of the median and P90 bars, the dot plot and the whisker left out. There is no "Bald" group in the sidebar and no `/methodik` page ([app-shell.md](app-shell.md) §3), unlike the mockup. Clickable mockup with fake data: [design/mockup.html](design/mockup.html).
 
 ## 0. Guiding idea
 
@@ -31,7 +31,6 @@ All views are addressable through hash/path routes with query parameters → **s
 | Discover | Time series | `/muster/zeitverlauf?bhf=8000105` |
 | Plan ("Planen") | Plan a connection | `/planen?start=8000207&ziel=8000105&wochentag=di&an=09:00` |
 | Plan | Check a transfer (a station; the check of two trains comes later) | `/umstieg?bhf=8000261&puffer=5` |
-| Info | How to read the numbers / data and license | `/methodik` |
 
 ### 1.2 Sidebar (desktop ≥ 1024 px, 248 px wide, collapsible to a 64 px icon rail)
 
@@ -47,15 +46,12 @@ ENTDECKEN
 PLANEN
   → Verbindung planen
   ⇄ Umstieg prüfen
-BALD                              ← greyed out, "bald" badge, not clickable
-  Gespeicherte Fahrten
 ────────────
-  ⓘ So liest man die Zahlen
   Datenstand: Sep 2026 · CC BY 4.0
   [☀/☾ Hell/Dunkel/System]
 ```
 
-**Why:** Grouping by *intent* (Discover/Plan) instead of chart type; matches the release order, and "Plan" can be filled in later. The "soon" group visibly reserves room for future features without rebuilding the navigation. Search sits at the very top because the most common entry point is "my station".
+**Why:** Grouping by *intent* (Discover/Plan) instead of chart type; matches the release order, and "Plan" can be filled in later. Search sits at the very top because the most common entry point is "my station".
 
 ### 1.3 Global filter bar (Discover area)
 
@@ -65,7 +61,7 @@ Active filters are filled (light accent colour), inactive ones only outlined. On
 
 ### 1.4 Mobile (< 768 px)
 
-- Sidebar → **bottom tab bar** with 4 tabs: *Karte · Live-Lage · Muster · Mehr*. "Muster" bundles heatmap/rankings/time series as a segmented switch at the top; "Mehr" contains plan a connection and check transfer (both "bald" while the server has no timetable), methodology (bald), theme, license.
+- Sidebar → **bottom tab bar** with 4 tabs: *Karte · Live-Lage · Muster · Mehr*. "Muster" bundles heatmap/rankings/time series as a segmented switch at the top; "Mehr" contains plan a connection and check transfer (both "bald" while the server has no timetable), theme, license.
 - Filter bar → horizontally scrollable chip row (only the chips scroll, never the page) + a "Filter" button that opens a bottom sheet.
 - Search → icon at the top right, full-screen overlay.
 
@@ -269,7 +265,6 @@ One horizontal track per connection on a **time axis shared by all results** (e.
 - *Live-Lage heute*: additional row in the expanded arrival band ("Heute: +4 min") – space reserved on the right.
 - *Weather correlation*: another tab in the time series.
 - *Delay chains*: the Bildfahrplan on the line page (`/linie/<id>`, [lines.md](lines.md)), the line as a route with the delay per stop for one day; the sections of the line page already show where time is lost.
-- *Save a recurring trip*: star button on connections, list under Plan (local in the browser, no account).
 
 ## 10. Assumptions
 
