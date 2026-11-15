@@ -257,7 +257,7 @@ resource gtfsJob 'Microsoft.App/jobs@2026-07-01' = if (withJob) {
           name: 'gtfs'
           image: image
           command: ['python', '-m', 'pipeline.gtfs']
-          resources: { cpu: json('0.5'), memory: '1Gi' } // measured on the real data: 12 s, peak about 505 MB
+          resources: { cpu: json('0.5'), memory: '1Gi' } // measured on one Polars thread: a workday about 51 s, peak about 660 MB
           env: [
             { name: 'DATA_URL', value: dataUrl }
             { name: 'AZURE_CLIENT_ID', value: jobIdentity!.properties.clientId }
