@@ -483,6 +483,27 @@ def test_a_share_below_its_threshold_is_flagged_and_one_above_passes(data_dir, m
     ]
 
 
+def test_a_weekend_day_has_its_own_lower_matched_threshold_and_a_holiday_counts_as_a_sunday():
+    wednesday, saturday, sunday = date(2026, 11, 18), date(2026, 11, 21), date(2026, 11, 22)
+    christmas = date(2026, 12, 25)  # a Friday
+    assert gtfs.matched_min(wednesday) == gtfs.MATCHED_MIN
+    assert gtfs.matched_min(saturday) < gtfs.MATCHED_MIN
+    assert gtfs.matched_min(sunday) < gtfs.MATCHED_MIN
+    assert gtfs.matched_min(christmas) == gtfs.matched_min(sunday)
+
+
+def test_the_matched_share_is_checked_against_the_threshold_of_its_day_type(data_dir, monkeypatch):
+    write_replay(data_dir / "replay.parquet")  # 50.0 % on Thursday 2026-11-12
+    monkeypatch.setattr(gtfs, "MAPPED_MIN", 80.0)
+    monkeypatch.setattr(gtfs, "MATCHED_MIN", 60.0)
+    assert update_gtfs(data_dir, fake_download(), NOW) == [
+        "GTFS check FAILED: matched share 50.0 below 60.0"
+    ]
+    monkeypatch.setattr(gtfs, "MATCHED_MIN_WEEKEND", {"samstag": 45.0, "sonntag": 45.0})
+    monkeypatch.setattr(gtfs, "day_type", lambda day: "samstag")
+    assert update_gtfs(data_dir, fake_download(), NOW) == []
+
+
 def test_nothing_in_the_replay_a_week_earlier_matches_no_trip(feeds, tmp_path):
     replay = tmp_path / "replay.parquet"
     pl.DataFrame(

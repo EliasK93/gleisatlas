@@ -18,7 +18,7 @@ import polars as pl
 
 from core.categories import FERN, category_expr, is_excluded_expr
 from core.periods import local_time
-from core.replay import match_legs
+from core.replay import DayType, day_type, match_legs
 from core.stopmap import map_stops, station_groups
 from pipeline.live import pull, push, storage_token, write_atomic
 
@@ -33,10 +33,13 @@ HALTE = "plan_halte.parquet"
 GRUPPEN = "gruppen.parquet"
 REPLAY = "replay.parquet"
 # The quality check: a refresh below one of these shares (percent) fails the update. Each is
-# 5 points under the value measured on the real data (84.5 % mapped, 84.0 % matched by station
-# group).
+# 5 points under the lowest value measured on the real data (84.5 % mapped; matched by station
+# group 84.0 % on a workday, 77.9 % on a Saturday, 76.9 % on a Sunday), and a matched threshold
+# is never above its day type's P10 of our own trips one week apart minus the gap the feed kept
+# to them (docs/planner.md §3). It is per day type, a nationwide holiday counting as a Sunday.
 MAPPED_MIN = 79.5
-MATCHED_MIN = 79.0
+MATCHED_MIN = 78.7  # on a workday
+MATCHED_MIN_WEEKEND: dict[DayType, float] = {"samstag": 72.9, "sonntag": 71.9}
 
 STR = pl.String
 TABLES: dict[str, dict[str, pl.DataType | type[pl.DataType]]] = {
@@ -303,6 +306,11 @@ def build(
     return plan.trips, plan.halte, plan.summary
 
 
+def matched_min(day: date) -> float:
+    """The matched share's threshold for the day type of `day`."""
+    return MATCHED_MIN_WEEKEND.get(day_type(day), MATCHED_MIN)
+
+
 def matched_share(plan: Plan, replay: Path) -> Match | None:
     """The share of the plan's trips running on the first day of the feed that the replay table
     holds on the same weekday a week earlier (or the newest such day, when the table is older),
@@ -376,7 +384,7 @@ def update_gtfs(
     print(line)
     failed = [("mapped", plan.mapped, MAPPED_MIN)]
     if match:
-        failed.append(("matched", match.share, MATCHED_MIN))
+        failed.append(("matched", match.share, matched_min(match.day)))
     return [
         f"GTFS check FAILED: {name} share {share:.1f} below {minimum:.1f}"
         for name, share, minimum in failed
