@@ -160,6 +160,7 @@ Not planned yet; further ideas and details in SPEC 3.1 and 3.4.
 - Lines that cross the border marked as "section in Germany".
 - Later, if the Azure deployment stops being nearly free: the stable run on one VPS (the API image, the static frontend with the CSP and TLS, the data on disk, the collector's cron and key), with Azure kept for tests and temporary deploys.
 - Trim the API's memory so it fits 0.5 vCPU / 1 GiB again. The largest steps are a cold `/karte`, `/rankings?typ=bahnhoefe` and `/rankings/rekorde?art=takt`; measured locally, the peak working set was 1136 MiB with all caches warm.
+- TypeScript 7 once typescript-eslint and openapi-typescript support it: typescript-eslint 8.72 accepts TypeScript below 6.1 and openapi-typescript 7.13 only 5.x. The gain is small, since the typecheck runs beside pytest and takes about 15 s of the gate.
 - If the gate is still too slow: e2e first in CI on throwaway branches, with Playwright sharding. Deferred because every run and commit on such a branch stays public.
 - Smaller items from the audit, maybe later:
   - `/suche?q=-` lists the three busiest lines: a query that normalises to nothing is a prefix of every name (`core/search.py`).
