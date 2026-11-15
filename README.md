@@ -116,7 +116,7 @@ uv run python scripts/install_hooks.py
 npx --prefix frontend playwright install chromium
 
 # install Bicep for the gate's Bicep build (once)
-az bicep install --version v0.48.1
+az bicep install --version v0.49.2
 
 # run every check: it stages all changes first and fails if anything is left unstaged or untracked
 uv run python scripts/gate.py

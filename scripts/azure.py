@@ -63,7 +63,7 @@ DB_ENV = ("DB_CLIENT_ID", "DB_API_KEY")
 # on every fresh deploy; `narrow_csp` tightens the built copy, a build uploaded without this script
 # keeps the wildcard. A custom domain would keep the host stable and the wildcard could go.
 CSP_WILDCARD = "https://*.swedencentral.azurecontainerapps.io"
-SWA_CLI = "@azure/static-web-apps-cli@2.0.10"
+SWA_CLI = "@azure/static-web-apps-cli@2.1.0"
 # shortcut: a fork changes this one line (CI derives the image name from the repository); derive
 # it from `git remote` if forks matter
 IMAGE = "ghcr.io/eliask93/gleisatlas-api"

@@ -110,7 +110,7 @@ Historical reliability of German rail traffic: pattern analysis, connection comp
 - Attribution CC BY 4.0 (Deutsche Bahn, via piebro/deutsche-bahn-data) in UI and README.
 
 ### Commands
-- Install: `uv sync` and `npm --prefix frontend install`, then `uv run python scripts/install_hooks.py`. The gate also needs [gitleaks](https://github.com/gitleaks/gitleaks#installing) and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) with Bicep: `az bicep install --version v0.48.1`.
+- Install: `uv sync` and `npm --prefix frontend install`, then `uv run python scripts/install_hooks.py`. The gate also needs [gitleaks](https://github.com/gitleaks/gitleaks#installing) and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) with Bicep: `az bicep install --version v0.49.2`.
 - Gate: `uv run python scripts/gate.py`. Format: `uv run python scripts/format.py`.
 - Data and aggregates: see [docs/pipeline.md](docs/pipeline.md).
 - API: `uv run uvicorn backend.main:app --port 8317`; with a log file: the same command with the environment variable `LOG_FILE=logs/api.log` set. Web: `npm --prefix frontend run dev` (http://localhost:5317). The e2e suite starts its own servers on 5318 and 4317.

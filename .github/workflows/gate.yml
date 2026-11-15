@@ -46,10 +46,10 @@ jobs:
 
       # az uses this verified binary from PATH ($RUNNER_TEMP/bin comes first, added above), never
       # the latest download or the runner image's own bicep.
-      - name: Install Bicep 0.48.1
+      - name: Install Bicep 0.49.2
         run: |
-          curl -sSfL -o "$RUNNER_TEMP/bin/bicep" https://github.com/Azure/bicep/releases/download/v0.48.1/bicep-linux-x64
-          echo "b09ec25a9d376c1f8e33ede6ed22b587f915ad68488d5db77a6f9541748c7f6e  $RUNNER_TEMP/bin/bicep" | sha256sum -c -
+          curl -sSfL -o "$RUNNER_TEMP/bin/bicep" https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64
+          echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $RUNNER_TEMP/bin/bicep" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/bicep"
           az config set bicep.use_binary_from_path=true
           az bicep version
