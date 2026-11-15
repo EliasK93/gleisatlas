@@ -353,18 +353,8 @@ def test_a_feed_without_a_required_column_skips_the_step_and_keeps_the_tables(da
     assert "gtfs: skipped (ColumnNotFoundError" in capsys.readouterr().out
 
 
-def write_replay(path: Path) -> Path:
-    """The replay stops of two trips on 5 November (the Thursday a week before TODAY) that fit
-    the ICE 10 and the RE 9 of the mini feeds, and one that fits the late RE trip but ran on the
-    4th."""
-    rows = [
-        ("1", date(2026, 11, 5), "x1", 485, None),
-        ("3", date(2026, 11, 5), "x1", None, 600),
-        ("1", date(2026, 11, 5), "x2", 420, None),
-        ("2", date(2026, 11, 5), "x2", None, 470),
-        ("2", date(2026, 11, 4), "x3", 1440, None),
-        ("3", date(2026, 11, 4), "x3", None, 1510),
-    ]
+def write_rows(path: Path, rows: list[tuple[str, date, str, int | None, int | None]]) -> Path:
+    """Replay rows (eva, day, trip, ab_plan, an_plan) as a parquet file."""
     schema = {
         "eva": pl.String,
         "day": pl.Date,
@@ -376,19 +366,84 @@ def write_replay(path: Path) -> Path:
     return path
 
 
-def test_the_matched_share_counts_the_trips_of_the_first_day_found_a_week_earlier(feeds, tmp_path):
-    plan = read_plan(feeds, STATIONS, TODAY)
-    assert matched_share(plan, write_replay(tmp_path / "replay.parquet")) == Match(
-        50.0, 4, date(2026, 11, 12)
+def write_replay(path: Path) -> Path:
+    """The replay stops of a trip on Thursday 5 November that fits the ICE 10 of the mini feeds
+    and one on Wednesday the 4th that fits the RE 9, two workdays before TODAY, and one that fits
+    the late regional trip but ran on Sunday the 8th, a day of another day type."""
+    return write_rows(
+        path,
+        [
+            ("1", date(2026, 11, 5), "x1", 485, None),
+            ("3", date(2026, 11, 5), "x1", None, 600),
+            ("1", date(2026, 11, 4), "x2", 420, None),
+            ("2", date(2026, 11, 4), "x2", None, 470),
+            ("2", date(2026, 11, 8), "x3", 1440, None),
+            ("3", date(2026, 11, 8), "x3", None, 1510),
+        ],
     )
 
 
-@pytest.mark.parametrize("extra_row", [False, True])
-def test_an_old_replay_table_is_matched_on_its_newest_day_of_the_weekday(
-    feeds, tmp_path, extra_row
+def test_the_matched_share_counts_the_trips_of_the_first_day_found_on_its_sample_days(
+    feeds, tmp_path
 ):
-    # the table ends on Thursday the 5th, two weeks before the feed's first day, Thursday the 19th;
-    # a later Monday row moves its last day but not the Thursday that is compared
+    plan = read_plan(feeds, STATIONS, TODAY)
+    assert matched_share(plan, write_replay(tmp_path / "replay.parquet")) == Match(
+        50.0, 4, date(2026, 11, 12), 2
+    )
+
+
+# The legs of the four trips of the mini feeds on a workday, as replay stops: (board, alight)
+ICE_10 = (("1", 485, None), ("3", None, 600))
+FOO = (("2", 1440, None), ("3", None, 1510))
+RB_5 = (("2", 480, None), ("3", None, 510))
+RE_9 = (("1", 420, None), ("2", None, 470))
+
+
+def ran(trip: str, legs: tuple[tuple[str, int | None, int | None], ...], *days: date):
+    """The replay rows of a past trip with these stops on each of the days."""
+    return [(eva, day, f"{trip}-{day}", ab, an) for day in days for eva, ab, an in legs]
+
+
+def test_a_trip_found_only_on_an_older_sample_day_counts_as_matched(feeds, tmp_path):
+    # the ICE 10 ran on Monday 19 October only, weeks before the newest Thursday (the 5th)
+    replay = write_rows(
+        tmp_path / "replay.parquet",
+        ran("ice", ICE_10, date(2026, 10, 19)) + ran("re", RE_9, date(2026, 11, 5)),
+    )
+    assert matched_share(read_plan(feeds, STATIONS, TODAY), replay) == Match(50.0, 4, TODAY, 2)
+
+
+def test_a_trip_found_only_on_days_of_another_day_type_is_not_matched(feeds, tmp_path):
+    # Thursday the 12th is a workday: Saturday, Sunday and Ascension Day (a Thursday holiday,
+    # which counts as a Sunday) are not in its sample, nor is the day itself
+    other = [date(2026, 11, 7), date(2026, 11, 8), date(2026, 5, 14), TODAY]
+    replay = write_rows(
+        tmp_path / "replay.parquet",
+        ran("ice", ICE_10, *other) + ran("re", RE_9, date(2026, 11, 5)),
+    )
+    assert matched_share(read_plan(feeds, STATIONS, TODAY), replay) == Match(25.0, 4, TODAY, 1)
+
+
+def test_a_replay_table_without_a_sample_day_matches_no_trip(feeds, tmp_path):
+    replay = write_rows(tmp_path / "replay.parquet", ran("ice", ICE_10, date(2026, 11, 7)))
+    assert matched_share(read_plan(feeds, STATIONS, TODAY), replay) == Match(0.0, 4, TODAY, 0)
+
+
+def test_the_matched_share_is_over_the_union_of_the_sample_days(feeds, tmp_path):
+    # the ICE 10 on two days counts once, the others on one day each, the RB 5 on none
+    rows = (
+        ran("ice", ICE_10, date(2026, 10, 29), date(2026, 11, 5))
+        + ran("foo", FOO, date(2026, 10, 29))
+        + ran("re", RE_9, date(2026, 10, 22))
+    )
+    replay = write_rows(tmp_path / "replay.parquet", rows)
+    assert matched_share(read_plan(feeds, STATIONS, TODAY), replay) == Match(75.0, 4, TODAY, 3)
+
+
+@pytest.mark.parametrize("extra_row", [False, True])
+def test_an_old_replay_table_is_matched_on_all_its_sample_days(feeds, tmp_path, extra_row):
+    # the table ends two weeks before the feed's first day, Thursday the 19th; a later Monday row
+    # adds a sample day on which nothing matches
     replay = write_replay(tmp_path / "replay.parquet")
     if extra_row:
         monday = pl.DataFrame(
@@ -398,7 +453,7 @@ def test_an_old_replay_table_is_matched_on_its_newest_day_of_the_weekday(
         )
         pl.concat([pl.read_parquet(replay), monday]).write_parquet(replay)
     plan = read_plan(feeds, STATIONS, date(2026, 11, 19))
-    assert matched_share(plan, replay) == Match(50.0, 4, date(2026, 11, 19))
+    assert matched_share(plan, replay) == Match(50.0, 4, date(2026, 11, 19), 3 if extra_row else 2)
 
 
 def test_the_matched_share_is_none_without_trips_or_without_a_replay_table(feeds, tmp_path):
@@ -450,8 +505,9 @@ def test_the_matched_share_finds_a_trip_at_a_sibling_eva(feeds, tmp_path):
         },
         orient="row",
     ).write_parquet(replay)
-    assert matched_share(read_plan(feeds, SIBLING_STATIONS, TODAY), replay) == Match(25.0, 4, TODAY)
-    assert matched_share(read_plan(feeds, STATIONS, TODAY), replay) == Match(0.0, 4, TODAY)
+    sibling = read_plan(feeds, SIBLING_STATIONS, TODAY)
+    assert matched_share(sibling, replay) == Match(25.0, 4, TODAY, 1)
+    assert matched_share(read_plan(feeds, STATIONS, TODAY), replay) == Match(0.0, 4, TODAY, 1)
 
 
 def test_update_gtfs_writes_the_group_table_next_to_the_plan_tables(data_dir):
@@ -466,7 +522,7 @@ def test_the_summary_line_holds_both_shares(data_dir, capsys):
     update_gtfs(data_dir, fake_download(), NOW)
     assert (
         "gtfs: 84.6 % of 13 stop times mapped, 4 trips, dates 2026-11-12 to 2026-12-01, "
-        "50.0 % of 4 trips on 2026-11-12 matched a week earlier" in capsys.readouterr().out
+        "50.0 % of 4 trips on 2026-11-12 found in a sample of 2 days" in capsys.readouterr().out
     )
 
 
@@ -504,7 +560,7 @@ def test_the_matched_share_is_checked_against_the_threshold_of_its_day_type(data
     assert update_gtfs(data_dir, fake_download(), NOW) == []
 
 
-def test_nothing_in_the_replay_a_week_earlier_matches_no_trip(feeds, tmp_path):
+def test_a_train_that_misses_the_alight_group_matches_no_trip(feeds, tmp_path):
     replay = tmp_path / "replay.parquet"
     pl.DataFrame(
         [("1", date(2026, 11, 6), "x1", 485, 600)],
@@ -518,7 +574,7 @@ def test_nothing_in_the_replay_a_week_earlier_matches_no_trip(feeds, tmp_path):
         orient="row",
     ).write_parquet(replay)
     assert matched_share(read_plan(feeds, STATIONS, TODAY), replay) == Match(
-        0.0, 4, date(2026, 11, 12)
+        0.0, 4, date(2026, 11, 12), 1
     )
 
 
@@ -603,7 +659,7 @@ def test_the_job_logs_one_line_with_both_shares_the_trips_and_the_dates(
     lines = [x for x in capsys.readouterr().out.splitlines() if x.startswith("gtfs:")]
     assert lines == [
         "gtfs: 84.6 % of 13 stop times mapped, 4 trips, dates 2026-11-12 to 2026-12-01, "
-        "50.0 % of 4 trips on 2026-11-12 matched a week earlier"
+        "50.0 % of 4 trips on 2026-11-12 found in a sample of 2 days"
     ]
 
 

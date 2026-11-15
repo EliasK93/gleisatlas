@@ -10,7 +10,7 @@ import tempfile
 import urllib.request
 import zipfile
 from collections.abc import Callable, Mapping
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -18,7 +18,7 @@ import polars as pl
 
 from core.categories import FERN, category_expr, is_excluded_expr
 from core.periods import local_time
-from core.replay import DayType, day_type, match_legs
+from core.replay import DayType, day_type, match_legs, sample_days
 from core.stopmap import map_stops, station_groups
 from pipeline.live import pull, push, storage_token, write_atomic
 
@@ -33,13 +33,13 @@ HALTE = "plan_halte.parquet"
 GRUPPEN = "gruppen.parquet"
 REPLAY = "replay.parquet"
 # The quality check: a refresh below one of these shares (percent) fails the update. Each is
-# 5 points under the lowest value measured on the real data (84.5 % mapped; matched by station
-# group 84.0 % on a workday, 77.9 % on a Saturday, 76.9 % on a Sunday), and a matched threshold
-# is never above its day type's P10 of our own trips one week apart minus the gap the feed kept
-# to them (docs/planner.md §3). It is per day type, a nationwide holiday counting as a Sunday.
+# 5 points under the lowest value measured on the real data (84.5 % mapped; matched on the
+# sample days for 2026-11-15 to 21: 94.7 % on a workday, 93.6 % on a Saturday, 91.9 % on a
+# Sunday; docs/planner.md §3). The matched one is per day type, a nationwide holiday counting
+# as a Sunday.
 MAPPED_MIN = 79.5
-MATCHED_MIN = 78.7  # on a workday
-MATCHED_MIN_WEEKEND: dict[DayType, float] = {"samstag": 72.9, "sonntag": 71.9}
+MATCHED_MIN = 89.7  # on a workday
+MATCHED_MIN_WEEKEND: dict[DayType, float] = {"samstag": 88.6, "sonntag": 86.9}
 
 STR = pl.String
 TABLES: dict[str, dict[str, pl.DataType | type[pl.DataType]]] = {
@@ -85,9 +85,10 @@ class Plan(NamedTuple):
 
 
 class Match(NamedTuple):
-    share: float  # percent of `trips` found a week earlier in the replay table
+    share: float  # percent of `trips` found on at least one of the sample days in the replay table
     trips: int  # the trips running on `day`, the first day of the feed
     day: date
+    days: int  # the sample days: the replay table's days before `day` of its day type
 
 
 def download(directory: Path, urls: Mapping[str, str] = FEEDS) -> dict[str, Path]:
@@ -313,10 +314,10 @@ def matched_min(day: date) -> float:
 
 def matched_share(plan: Plan, replay: Path) -> Match | None:
     """The share of the plan's trips running on the first day of the feed that the replay table
-    holds on the same weekday a week earlier (or the newest such day, when the table is older),
-    by the leg rule of `core.replay.match_legs` with
-    the plan's group table. A trip's leg is its first mapped stop's `ab` to its last mapped
-    stop's `an`. None without trips or without the replay table."""
+    holds on at least one of that day's sample days (`core.replay.sample_days`: its days before
+    the first day of the same day type), by the leg rule of `core.replay.match_legs` with the
+    plan's group table: the trips the planner has history for. A trip's leg is its first mapped
+    stop's `ab` to its last mapped stop's `an`. None without trips or without the replay table."""
     trips, gruppen = plan.trips, plan.gruppen
     if trips.is_empty() or not replay.exists():
         return None
@@ -335,19 +336,22 @@ def matched_share(plan: Plan, replay: Path) -> Match | None:
     )
     groups = pl.concat([legs["ab_eva"], legs["an_eva"]]).unique().implode()
     evas = gruppen.filter(pl.col("gruppe").is_in(groups))["eva"].to_list()
-    # On Azure the replay table is an upload that ages: compare with its newest day of the first
-    # day's weekday, at most a week back, so an old table still checks the feed's shape.
-    last: date | None = pl.scan_parquet(replay).select(pl.col("day").max()).collect().item()
-    reference = first - timedelta(days=7)
-    if last:
-        reference = min(reference, last - timedelta(days=(last.weekday() - first.weekday()) % 7))
-    rows = (
-        pl.scan_parquet(replay)
-        .filter((pl.col("day") == reference) & pl.col("eva").is_in(evas))
-        .select("eva", "day", "trip", "ab_plan", "an_plan")
-        .collect()
-    )
-    return Match(100 * match_legs(legs, rows, gruppen).height / legs.height, legs.height, first)
+    scan = pl.scan_parquet(replay)
+    days = sample_days(first, scan.select(pl.col("day").unique()).collect()["day"].to_list())
+    # One day at a time: the rows of a workday's 85 days at once peaked at about 4 GB, the job
+    # has 1 GiB (docs/planner.md §3).
+    found = [
+        match_legs(
+            legs,
+            scan.filter((pl.col("day") == day) & pl.col("eva").is_in(evas))
+            .select("eva", "day", "trip", "ab_plan", "an_plan")
+            .collect(),
+            gruppen,
+        )["key"]
+        for day in days
+    ]
+    matched = pl.concat(found).n_unique() if found else 0
+    return Match(100 * matched / legs.height, legs.height, first, len(days))
 
 
 def update_gtfs(
@@ -379,7 +383,8 @@ def update_gtfs(
     line = plan.summary
     if match:
         line += (
-            f", {match.share:.1f} % of {match.trips} trips on {match.day} matched a week earlier"
+            f", {match.share:.1f} % of {match.trips} trips on {match.day} found in a sample of "
+            f"{match.days} days"
         )
     print(line)
     failed = [("mapped", plan.mapped, MAPPED_MIN)]
