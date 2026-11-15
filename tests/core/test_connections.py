@@ -437,3 +437,25 @@ def test_a_faster_train_after_the_longest_wait_does_not_hide_one_within_it():
     # the 19:10 RE 34 arrives first but leaves too late; the 10:20 one is taken
     found = wait_at_w((620, 1300), (1150, 1250))
     assert [(c.legs[1].ab, c.an) for c in found] == [(620, 1300)]
+
+
+# A at 08:00 to Z at 09:00, and A at 08:10 to Z at 15:00, more than 6 hours after the window
+SHORT = (41, "RE 1", [("A", None, 480), ("Z", 540, None)])
+LONG = (42, "IC 2", [("A", None, 490), ("Z", 900, None)])
+
+
+def test_beside_a_connection_within_6_hours_no_longer_one_is_searched():
+    assert [c.legs[0].linie for c in run([SHORT, LONG], {"A"}, {"Z"}, 480, 510)] == ["RE 1"]
+    # by arrival: the IC reaches Z at 08:50 from A at 01:40, more than 6 hours before the window
+    early = (44, "IC 4", [("A", None, 100), ("Z", 530, None)])
+    found = run([SHORT, early], {"A"}, {"Z"}, 520, 550, bezug="an")
+    assert [c.legs[0].linie for c in found] == ["RE 1"]
+
+
+def test_without_a_connection_within_6_hours_one_within_12_hours_is_found():
+    assert [c.legs[0].linie for c in run([LONG], {"A"}, {"Z"}, 480, 510)] == ["IC 2"]
+    # by arrival: the IC arrives at 15:00, it left more than 6 hours before the window
+    found = run([LONG], {"A"}, {"Z"}, 880, 910, bezug="an")
+    assert [c.legs[0].linie for c in found] == ["IC 2"]
+    far = (43, "IC 3", [("A", None, 480), ("Z", 1300, None)])  # 13 hours after the window
+    assert run([far], {"A"}, {"Z"}, 480, 510) == []

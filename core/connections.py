@@ -15,6 +15,8 @@ import polars as pl
 MAX_WARTEN_MIN = 120
 # a row drops when another departs no earlier and arrives at least this much earlier
 DOMINANZ_MIN = 60
+KURZ_DAUER_MIN = 360  # the search looks this far past the window first
+MAX_DAUER_MIN = 720  # and this far when the first look finds no connection
 _NEVER = 1 << 30  # an arrival that is not reachable
 
 
@@ -90,7 +92,6 @@ def find_connections(
     umstieg_min: int = 5,
     max_umstiege: int = 2,
     kategorien: Collection[str] | None = None,
-    max_dauer: int = 720,
 ) -> list[Connection]:
     """The connections from an EVA of `von` to an EVA of `nach` on `datum`, a row for every train
     of the window, sorted by departure, then arrival.
@@ -123,10 +124,33 @@ def find_connections(
     first) with one arrival per number of transfers left. `bezug="an"` runs the same scan on the
     reversed day: minute t becomes -t and every hop runs backwards, so departing latest becomes
     arriving earliest.
-    shortcut: only connections within `max_dauer` minutes after the window (`bezug="ab"`) or
-    before it (`bezug="an"`) are scanned, so a longer journey is not found; revisit if the planner
-    needs journeys longer than 12 hours.
+    shortcut: only connections within `KURZ_DAUER_MIN` minutes after the window (`bezug="ab"`) or
+    before it (`bezug="an"`) are scanned, and within `MAX_DAUER_MIN` only when that finds none,
+    since the scan over the whole network is most of a request's time. A journey reaching further
+    than `KURZ_DAUER_MIN` past the window is not found when another row of the window is, nor one
+    beyond `MAX_DAUER_MIN` at all, and an answer without a row within `KURZ_DAUER_MIN` scans
+    twice; revisit if the planner needs them or empty answers grow slow.
     """
+    args = (fahrten, halte, datum, von, nach, start, ende, bezug, umstieg_min, max_umstiege)
+    return _scan(*args, kategorien, KURZ_DAUER_MIN) or _scan(*args, kategorien, MAX_DAUER_MIN)
+
+
+def _scan(
+    fahrten: pl.DataFrame,
+    halte: pl.DataFrame,
+    datum: date,
+    von: Collection[str],
+    nach: Collection[str],
+    start: int,
+    ende: int,
+    bezug: Literal["ab", "an"],
+    umstieg_min: int,
+    max_umstiege: int,
+    kategorien: Collection[str] | None,
+    max_dauer: int,
+) -> list[Connection]:
+    """`find_connections` over the connections within `max_dauer` minutes after the window
+    (`bezug="ab"`) or before it (`bezug="an"`)."""
     hops = _hops(fahrten, halte, datum, kategorien)
     ends = set(halte.filter(pl.col("eva").is_in([*von, *nach]))["gruppe"].to_list())
     if bezug == "ab":
