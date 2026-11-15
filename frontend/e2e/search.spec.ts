@@ -341,9 +341,11 @@ for (const [locale, placeholder] of [
           const ctx = document.createElement("canvas").getContext("2d")!;
           ctx.font = style.font;
           const box = input.getBoundingClientRect();
-          const start = box.left + input.clientLeft + parseFloat(style.paddingLeft);
-          let end =
-            box.left + input.clientLeft + input.clientWidth - parseFloat(style.paddingRight);
+          // From the borders, not clientLeft and clientWidth: Chromium 158 counts an input's
+          // padding into clientLeft and leaves it out of clientWidth.
+          const start =
+            box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+          let end = box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
           // The shortcut hint sits over the field's right edge: the text must end before it.
           const kbd = input.closest("label")?.parentElement?.querySelector("kbd");
           if (kbd?.checkVisibility()) end = Math.min(end, kbd.getBoundingClientRect().left);
