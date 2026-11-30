@@ -197,6 +197,21 @@ The daily refreshes on Azure, the job `gleisatlas-gtfs` from 2026-11-16 to 2026-
 
 The matched share falls as the replay table ages: on a Monday by about 0.5 points a week (95.8, 95.4, 94.7), on a Saturday by 1.9 (93.6, 91.7) and on a Sunday by 1.5 (92.1, 90.6), two values each for the weekend so far. The mapped share rose by 1.8 points with the first feed that reaches past the timetable change (§6).
 
+The comparison with DB Navigator, taken on 2026-11-30: six relations on Tuesday 2026-12-08 from 08:00 and Saturday 2026-12-12 from 10:00, bahn.de with its default "Schnellste Verbindungen" against `/verbindungen` with a 120-minute window and the other defaults (5 min per change), on local data to 2026-11-28 and the feed of 2026-11-30. Only DB connections leaving inside the planner's window count. One counts as found when a row has its trains, or its first and last train with another feeder of the same arrival:
+
+| Relation | Tue | Sat | What is missing, and why |
+|---|---|---|---|
+| Köln Hbf to Dortmund Hbf | 4 of 4 | 3 of 4 | Sat RE1 10:15 to 11:41: the feed's RE1 at 10:15 runs towards Aachen |
+| Berlin Hbf to Rostock Hbf | 0 of 1 | 3 of 5 | Tue ICE 146 + IC 2238 09:09 to 11:56: no feed train reaches Rostock at 11:56 from it (the feed's IC 57 arrives 12:01 via Stendal 09:37). Sat RE5 + replacement bus + RE50 10:46: not checked whether the feed has the bus. Sat ICE 144 + RE8 + RB11 11:09 to 14:51: a row never changes onto a train that left the start earlier (§3), and RE8 10:25 has its own row with that arrival |
+| Frankfurt (Main) Hbf to Mannheim Hbf | 5 of 5 | 5 of 5 | |
+| Hamburg Hbf to Bremen Hbf | 4 of 4 | 5 of 5 | |
+| Aachen Hbf to Siegen Hbf | 2 of 3 | 2 of 4 | The change from S12 to RB90 at Au (Sieg) has 4 min, under the default 5: Sat 10:36 arrives 14:33 instead of DB's 13:32 and matches it with 3 min, Sat 11:38 is the same pair. Tue ICE + S12 + RB90 09:38 to 12:32: fewest changes come first (§3), so that train's row is ICE 79 + RE99 to 14:04 |
+| Kassel-Wilhelmshöhe to Erfurt Hbf | 3 of 4 | 3 of 4 | ICE + RE11 08:36 (Tue) and 10:36 (Sat): the feed splits the RE11 from Göttingen at 09:07 and 11:07 into two trips at Neudietendorf, arriving 10:40 and leaving 10:41 (the same up to the timetable change, one trip after it), so staying on board counts as a second change of 1 min, which loses to the rows with one change and can never meet the 5 min |
+
+39 of 48 DB connections are rows (18 of 21 on the Tuesday, 21 of 27 on the Saturday). The planner lists more: every train leaving the start gets a row, so rows that leave earlier and arrive later than another row stay unless it is 60 min faster (§3; Berlin 09:37 to 15:50, Köln 09:59 RE8 + RE4 to 12:50), which DB's fastest view hides.
+
+What the feed holds for these misses: the free feeds of gtfs.de have no `transfers.txt`, so no minimum change time per station, and `trips.txt` has no `block_id`, so a train cut into two trips is not linked. In the regional feed of 2026-11-30, 8,644 of 139,941 trips (6.2 %) end where a trip of the same line and service days starts within 3 min, mostly S-Bahn lines in Berlin and Hamburg. Two rows have no history: RE4 + RE16 + RE34 from Aachen at 09:21, and the special train MSM 1111 Kassel 11:41, which DB lists too and the feed calls "DRF". Re-check: `/verbindungen` with these parameters through the test client, while the feed still holds both dates (to 2026-12-08); the DB side is the product owner's screenshots, not kept.
+
 ## 6 Platform checks
 
 What needs the deployed system and the calendar. The rest of the thorough check is in §5.
@@ -222,6 +237,7 @@ What needs the deployed system and the calendar. The rest of the thorough check 
 - **The search looks 6 hours past the window, and 12 only when that finds nothing** (`find_connections` in `core/connections.py`, `KURZ_DAUER_MIN` and `MAX_DAUER_MIN`). A journey ending more than 6 hours after the window (`bezug=ab`) or starting more than 6 hours before it (`bezug=an`) is not found beside a shorter one, and one beyond 12 hours not at all. Revisit if the planner needs longer journeys.
 - **Only the trips of the chosen date are searched** (`_hops` in `core/connections.py`). A late-evening journey that needs a trip of the next service day (00:10 on the next date) is not found. Revisit when the planner offers connections across midnight.
 - **One row per first and per last train can hide a slower change of the same train** (`find_connections` in `core/connections.py`). RE7 08:21 reaches ICE 47 at Köln Messe/Deutz, which is listed with its later feeder RB48 08:25, so DB Navigator's RE7 + RE4 08:21 to 09:50 is no row. Revisit with the planner UI, if users miss such rows.
+- **One minimum change time for every station** (`umstieg_min`, 5 min by default, set in the form). The free feeds have no `transfers.txt`, so a change DB plans with less is no row: S12 to RB90 at Au (Sieg) has 4 min, and Aachen Hbf to Siegen Hbf on 2026-12-12 at 10:36 arrives an hour later than in DB Navigator (§5). The replay shows the miss rate of a tight change once the user lowers the time. Revisit if a source of change times per station turns up.
 - **A GTFS trip encoded as 24:10 on the day before never matches** (`match_legs` in `core/replay.py`). Our trip counts from its own start day. Revisit when night trips show no history.
 - **Among trips of the leg's own type the tie rule matches the line by prefix** (`match_legs` in `core/replay.py`). A leg "RE1" would also prefer an "RE10" trip if the two ran coupled at the same minutes. Revisit if that ever shows.
 - **A route name made only of digits counts as long-distance,** which also catches the few local ÖBB and SBB routes named "1", "2" and so on (8 trips today). Separating them needs the agency, which `agency.txt` carries and the pipeline does not read.
