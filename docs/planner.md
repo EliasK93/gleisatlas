@@ -175,22 +175,45 @@ Measured with the test client on the real data for Tuesday 2026-11-17 at 08:00 w
   - the transfer check: `frontend/e2e/transfer.spec.ts`, "a line and a train type write linie and g and narrow the request; the sentence names the line", "a selection without arrivals gets its own card", "the fields' boxes share their top edge and their height"
 - [ ] The thorough quality check, once the planner is built. Proposed scope (the product owner has named the requirement, not its contents): real connections compared with DB Navigator, the unmatched trips counted by category and operator (long-distance in particular, [adr/0003-connection-source.md](adr/0003-connection-source.md)), and the daily refreshes over a full week (weekend and weekday). Re-check: the results are written into this doc and the thresholds of the automatic check are set or confirmed from them. The part that needs the deployed system and the timetable change is in §6.
 
+The daily refreshes on Azure, the job `gleisatlas-gtfs` from 2026-11-16 to 2026-11-30, with the replay table uploaded on 2026-11-15 (data to 2026-11-14). Every run succeeded and every share stayed above its threshold (mapped 79.5 %; matched 89.7 % on a workday, 88.6 % on a Saturday, 86.9 % on a Sunday). The matched share is the feed's first day over the sample of its day type:
+
+| Run | Day type | Mapped | Matched | Sample days | Feed to | Duration |
+|---|---|---|---|---|---|---|
+| Mon 11-16 | workday | 84.8 % | 95.8 % | 85 | 12-12 | 4:06 |
+| Tue 11-17 | workday | 84.6 % | 95.8 % | 85 | 12-12 | 4:01 |
+| Wed 11-18 | workday | 84.5 % | 96.1 % | 85 | 12-12 | 3:56 |
+| Thu 11-19 | workday | 84.5 % | 95.8 % | 85 | 12-12 | 4:01 |
+| Fri 11-20 | workday | 84.4 % | 94.7 % | 85 | 12-12 | 4:02 |
+| Sat 11-21 | Saturday | 84.3 % | 93.6 % | 17 | 12-12 | 1:21 |
+| Sun 11-22 | Sunday | 86.1 % | 92.1 % | 18 | 12-21 | 1:27 |
+| Mon 11-23 | workday | 85.9 % | 95.4 % | 85 | 12-21 | 4:06 |
+| Tue 11-24 | workday | 85.8 % | 95.4 % | 85 | 12-21 | 4:12 |
+| Wed 11-25 | workday | 85.8 % | 95.5 % | 85 | 12-21 | 4:07 |
+| Thu 11-26 | workday | 85.7 % | 95.4 % | 85 | 12-21 | 4:06 |
+| Fri 11-27 | workday | 85.7 % | 94.4 % | 85 | 12-21 | 4:07 |
+| Sat 11-28 | Saturday | 85.4 % | 91.7 % | 17 | 12-28 | 1:27 |
+| Sun 11-29 | Sunday | 85.4 % | 90.6 % | 18 | 12-28 | 1:26 |
+| Mon 11-30 | workday | 85.2 % | 94.7 % | 85 | 12-28 | 4:06 |
+
+The matched share falls as the replay table ages: on a Monday by about 0.5 points a week (95.8, 95.4, 94.7), on a Saturday by 1.9 (93.6, 91.7) and on a Sunday by 1.5 (92.1, 90.6), two values each for the weekend so far. The mapped share rose by 1.8 points with the first feed that reaches past the timetable change (§6).
+
 ## 6 Platform checks
 
 What needs the deployed system and the calendar. The rest of the thorough check is in §5.
 
-- [ ] The first execution of the job `gleisatlas-gtfs` after the product owner's deploy and upload ([deployment.md](deployment.md) §4): it succeeds, its duration is noted, its memory against the 1 GiB, measured locally at 660 MB on one Polars thread and up to 1.2 GB on 14 (§3; no out-of-memory error in `ContainerAppSystemLogs_CL`), its log line shows both shares above their thresholds, and the ephemeral storage of the job (replay table about 350 MB, the two feeds, the plan tables) and of the API (the replay table beside the other files) is enough.
-- [ ] The plan horizon moves daily: after each run `plan_letzter_tag` in `/datenstand` of the deployed API is a day later, and the planner's weekday links keep working.
-- [ ] When gtfs.de publishes its feeds relative to 03:00 UTC: the job's feed carries the new day, not yesterday's, and the run time is moved if it does not.
-- [ ] The first planner request after a wake, on the deployed API: the time the replay table takes to download (about 350 MB), and that the request answers with the data and not 503.
+- [x] The first execution of the job `gleisatlas-gtfs` after the product owner's deploy and upload ([deployment.md](deployment.md) §4): it succeeds, its duration is noted, its memory against the 1 GiB, measured locally at 660 MB on one Polars thread and up to 1.2 GB on 14 (§3; no out-of-memory error in `ContainerAppSystemLogs_CL`), its log line shows both shares above their thresholds, and the ephemeral storage of the job (replay table about 350 MB, the two feeds, the plan tables) and of the API (the replay table beside the other files) is enough. The first run, 2026-11-16 at 03:00 UTC, succeeded in 4 min 6 s, and so did all 15 runs to 2026-11-30: about 4 min on a workday (85 sample days) and 1 min 21 to 27 s on a weekend day (17 or 18), each pod `Completed` with exit code 0 and no out-of-memory event; the shares are in §5. The peak memory was not read. All runs but the one of 2026-11-20 log Polars' `UserWarning: POLARS_MAX_BLOCKING_THREAD_COUNT reached (512), this may indicate a deadlock` about 35 s in, without an effect on the result.
+- [x] The plan horizon moves with the runs: after each run `plan_erster_tag` in `/datenstand` of the deployed API is the run's day, and `plan_letzter_tag` moves in weekly steps as gtfs.de extends its feed (2026-12-12 up to the run of 2026-11-21, 2026-12-21 from 2026-11-22, 2026-12-28 from 2026-11-28; `/datenstand` on 2026-11-30: 2026-11-30 to 2026-12-28). The horizon is 21 to 30 days, so a weekday link, at most 7 days ahead, stays inside it.
+- [x] When gtfs.de publishes its feeds relative to 03:00 UTC: the job's feed carries the new day, not yesterday's, and the run time is moved if it does not. Every run's feed starts on the run's own day (the dates of each `gtfs:` line, §5), so 03:00 UTC stays.
+- [x] The first planner request after a wake, on the deployed API: the time the replay table takes to download (about 350 MB), and that the request answers with the data and not 503. On 2026-11-30, after the API had been idle, Köln Hbf to Dortmund Hbf for 2026-12-01 at 08:00 answered 200 with rows after 16.8 s, wake-up and download together; the two warm requests after it took 1.8 and 1.9 s.
 - [x] A warm planner request on the 2 GiB container is timed against the 3 s target, which locally takes about 0.8 to 1.4 s on one Polars thread (§4). Before the 6-hour search horizon (§3) the deployed API took 3.6 to 3.8 s for Köln Hbf to Dortmund Hbf against 2.1 to 2.3 s locally then, a factor of about 1.7. With it, on 2026-11-15 for Tuesday 2026-11-17 at 08:00, three warm requests each: Köln Hbf to Dortmund Hbf 2.2 to 2.5 s (16 rows), Berlin Hbf to Rostock Hbf 1.4 s (5 rows), Kiel Hbf to München Hbf 2.7 to 2.9 s (3 rows, scanned twice), and Aachen Hbf to Rostock Hbf without transfers 0.9 s (no row, scanned twice).
-- [ ] The full week of daily refreshes (§5) on the deployed system: the mapped and matched shares stay above their thresholds.
-- [ ] The timetable change of 2026-12-13: the first refresh whose dates pass it (from about mid-November, inferred from the 30-day horizon) and the first days after it. The mapped and matched shares are read, and the trips of the new timetable that find no history are counted.
+- [x] The full week of daily refreshes (§5) on the deployed system: the mapped and matched shares stay above their thresholds. Two weeks, 2026-11-16 to 30, every share above its threshold.
+- [ ] The timetable change of 2026-12-13: the first refresh whose dates pass it (the run of 2026-11-22, with dates to 2026-12-21: 2.04 million stop times instead of 1.33, mapped 86.1 % instead of 84.3) and the first days after it. The mapped and matched shares are read, and the trips of the new timetable that find no history are counted.
 
 ## 7 Open decisions
 
 - **A tolerance of 1 to 2 minutes in the leg match.** The exact planned minute misses trains whose plan differs by a little between the sources or between days. Evidence from the first real queries: RE34 is planned at 09:00 in the feed but ran from 09:04 in our data. ICE 41 at Duisburg is planned at 10:05, our nearest trains leave at 10:03 and 10:06. RE1 from Köln to Dortmund matched on 36 days at minute 614 and on 25 more at 615. A tolerance would raise n and could pair two different trains. Not measured.
 - **Our trips are shorter than the GTFS trips.** After the station groups, 1,870 of the 37,713 trips on the first feed day (5.0 %) have no trip of ours that runs from their first to their last mapped stop, and 1,602 of them would match under the looser rule of two shared stops, where our best trip has neither end: 10.8 stops on average against 17.7 in the feed. Whether the source cuts trips on purpose was not checked, and a leg inside the shared part still matches.
+- **How often the replay table is uploaded.** §8 plans an upload every four weeks, from a loss of about 3 points in 28 days. On Azure a Saturday lost 1.9 points in one week (§5): at that rate the Saturday of 2026-12-12, four weeks after the upload, falls to about 88 % against 88.6 and fails, a day before the timetable change fails the job by design. An upload every three weeks would keep the weekends passing. Decide once the weekend trend has more than two values; until then the timetable change sets the next upload.
 - **The thorough quality check** (§5). It also decides whether the thresholds hold: the mapped one rests on one measured value, the matched ones on one week, and both will vary by holiday, closure and the timetable change.
 
 ## 8 Known shortcuts
