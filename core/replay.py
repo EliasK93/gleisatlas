@@ -299,15 +299,16 @@ def _replay_days(
             if reached is None:
                 break
             board, alight = rides[i + 1]
+            gap = 0 if leg.durch else slack  # staying on board needs no slack
             tally.tried[i] += 1
             if on_plan:
-                tally.needed[i][(reached - legs[i].an) - (board.actual - leg.ab) + slack] += 1
-            if reached + slack <= board.actual:
+                tally.needed[i][(reached - legs[i].an) - (board.actual - leg.ab) + gap] += 1
+            if reached + gap <= board.actual:
                 reached = alight.actual
                 continue
             tally.missed[i] += 1
             on_plan = False
-            saved = stops.fallback(stops.linie[trips[i + 1]], leg, reached + slack)
+            saved = stops.fallback(stops.linie[trips[i + 1]], leg, reached + gap)
             reached = saved.actual if saved else None
         if reached is None:
             tally.failed += 1
@@ -352,12 +353,13 @@ def _independent(
     for i, leg in enumerate(legs[1:]):
         later = prod(sizes[i + 2 :])
         failed *= sizes[i + 1]
+        gap = 0 if leg.durch else slack
         nxt: Counter[int] = Counter()
         for reached, w in state.items():
             for (dep, arr), v in ran[i + 1]:
                 tally.tried[i] += w * v * later
-                tally.needed[i][(reached - legs[i].an) - (dep - leg.ab) + slack] += w * v * later
-                if reached + slack <= dep:
+                tally.needed[i][(reached - legs[i].an) - (dep - leg.ab) + gap] += w * v * later
+                if leg.durch or reached + gap <= dep:  # one train, though two days are paired
                     nxt[arr] += w * v
                 else:
                     tally.missed[i] += w * v * later
@@ -440,7 +442,7 @@ def replay(
         mine = matched[first : first + len(connection.legs)]
         first += len(connection.legs)
         tally, counted = _replay_days(connection, mine, by_day, umstieg_min)
-        if len(counted) < min_n and len(connection.legs) > 1:
+        if len(counted) < min_n and connection.umstiege > 0:
             tally, n, used = _independent(connection, mine, by_day, umstieg_min)
             stats = _stats(tally, connection, n, used, frist, min_n, True)
         else:

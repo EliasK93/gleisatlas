@@ -24,7 +24,8 @@ _NEVER = 1 << 30  # an arrival that is not reachable
 class Leg:
     """One train of a connection: board at `ab_eva` at the planned `ab`, alight at `an_eva` at the
     planned `an`, both in minutes since the date's midnight (may exceed 1440). `fahrt` and `linie`
-    are those of `plan_fahrten`."""
+    are those of `plan_fahrten`. `durch`: the leg continues the previous one in the same train
+    (the feed cut the train into two trips there), so it is no change."""
 
     fahrt: int
     linie: str
@@ -32,6 +33,7 @@ class Leg:
     ab: int
     an_eva: str
     an: int
+    durch: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,7 +50,7 @@ class Connection:
 
     @property
     def umstiege(self) -> int:
-        return len(self.legs) - 1
+        return sum(not g.durch for g in self.legs) - 1
 
 
 def _hops(
@@ -96,11 +98,16 @@ def find_connections(
     """The connections from an EVA of `von` to an EVA of `nach` on `datum`, a row for every train
     of the window, sorted by departure, then arrival.
 
-    `fahrten` is `plan_fahrten` (fahrt, linie, kategorie, tage), `halte` is `plan_halte` (fahrt,
-    eva, gruppe, an, ab), ordered by fahrt and planned time. Times are minutes since the date's
-    midnight. A transfer needs the next departure at least `umstieg_min` after the arrival and at
-    most `MAX_WARTEN_MIN` after it, and may change to any EVA of the same `gruppe`. Only trains
-    whose kategorie is in `kategorien` are used when it is given.
+    `fahrten` is `plan_fahrten` (fahrt, linie, kategorie, tage, and optionally weiter), `halte` is
+    `plan_halte` (fahrt, eva, gruppe, an, ab), ordered by fahrt and planned time. Times are
+    minutes since the date's midnight. A transfer needs the next departure at least `umstieg_min`
+    after the arrival and at most `MAX_WARTEN_MIN` after it, and may change to any EVA of the same
+    `gruppe`. Only trains whose kategorie is in `kategorien` are used when it is given.
+
+    `weiter` is the fahrt that continues a trip in the same train (the feed cut it in two); a
+    frame without the column has no links. Staying on into it is no transfer and needs no
+    `umstieg_min`: the row gets a leg per trip, the later one `durch`, and every count of
+    transfers below leaves `durch` legs out.
 
     No connection passes the start or the end on the way: it never changes in, nor sits through,
     the `gruppe` of a `von` or `nach` EVA. With `bezug="ab"` it never changes onto a train that
@@ -131,8 +138,14 @@ def find_connections(
     beyond `MAX_DAUER_MIN` at all, and an answer without a row within `KURZ_DAUER_MIN` scans
     twice; revisit if the planner needs them or empty answers grow slow.
     """
+    links: dict[int, int] = {}
+    if "weiter" in fahrten.columns:
+        linked = fahrten.filter(pl.col("weiter").is_not_null())
+        links = dict(zip(linked["fahrt"].to_list(), linked["weiter"].to_list(), strict=True))
     args = (fahrten, halte, datum, von, nach, start, ende, bezug, umstieg_min, max_umstiege)
-    return _scan(*args, kategorien, KURZ_DAUER_MIN) or _scan(*args, kategorien, MAX_DAUER_MIN)
+    return _scan(*args, kategorien, links, KURZ_DAUER_MIN) or _scan(
+        *args, kategorien, links, MAX_DAUER_MIN
+    )
 
 
 def _scan(
@@ -147,10 +160,11 @@ def _scan(
     umstieg_min: int,
     max_umstiege: int,
     kategorien: Collection[str] | None,
+    links: dict[int, int],
     max_dauer: int,
 ) -> list[Connection]:
     """`find_connections` over the connections within `max_dauer` minutes after the window
-    (`bezug="ab"`) or before it (`bezug="an"`)."""
+    (`bezug="ab"`) or before it (`bezug="an"`); `links` maps a fahrt to the one continuing it."""
     hops = _hops(fahrten, halte, datum, kategorien)
     ends = set(halte.filter(pl.col("eva").is_in([*von, *nach]))["gruppe"].to_list())
     if bezug == "ab":
@@ -168,13 +182,20 @@ def _scan(
             an=-pl.col("ab"),
         )
         firsts, lasts, start, ende = nach, von, -ende, -start
+        links = {b: a for a, b in links.items()}  # the reversed day rides from B back into A
     hops = hops.with_columns(
         origin=pl.col("ab_eva").is_in(list(firsts)) & pl.col("ab").is_between(start, ende),
         target=pl.col("an_eva").is_in(list(lasts)),
-        # the trip's first departure from a start EVA in scan time
-        called=pl.when(pl.col("ab_eva").is_in(list(firsts))).then("ab").min().over("fahrt"),
     ).sort(["ab", "fahrt", "seq"], descending=[True, False, True])
-    called: list[int | None] = hops["called"].to_list()
+    # per trip: its first departure from a start EVA in scan time; the trips continuing it in the
+    # same train take it over, since that train left the start too
+    starts = hops.filter(pl.col("ab_eva").is_in(list(firsts))).group_by("fahrt").agg(pl.min("ab"))
+    called: dict[int, int] = dict(zip(starts["fahrt"], starts["ab"], strict=True))
+    for a, c in list(called.items()):
+        b = links.get(a)
+        while b is not None and c < called.get(b, _NEVER):
+            called[b] = c
+            b = links.get(b)
 
     trip: list[int] = hops["fahrt"].to_list()
     dep: list[int] = hops["ab"].to_list()
@@ -187,31 +208,42 @@ def _scan(
     is_target: list[bool] = hops["target"].to_list()
 
     width = max_umstiege + 1  # index j: at most j transfers from here
-    # per trip: the arrival and how (exit hop, next board hop or -1) when seated in it
-    seated: dict[int, tuple[list[int], list[tuple[int, int]]]] = {}
+    # per trip: the hop whose `value` and `plan` hold the arrival and how when seated in it
+    seated: dict[int, int] = {}
     # per group: departures (negated, ascending) and the best arrival and board hop of everything
     # leaving the group at that time or later
     profile: dict[str, tuple[list[int], list[list[int]], list[list[int]]]] = {}
     # per group: every departure (negated, ascending) and its hop, for when the best of the
     # profile leaves more than MAX_WARTEN_MIN after the arrival
     leaving: dict[str, tuple[list[int], list[int]]] = {}
-    value: dict[int, list[int]] = {}  # per hop in `leaving`: its best arrival per j
-    # for every hop someone may board: how its journey goes on, per j
-    plan: dict[int, list[tuple[int, int]]] = {}
+    value: dict[int, list[int]] = {}  # per hop someone may board: its best arrival per j
+    # per such hop, how its journey goes on per j: the exit hop, the next board hop or -1, and
+    # whether that is staying on into the linked trip (same j) rather than a transfer (j - 1)
+    plan: dict[int, list[tuple[int, int, bool]]] = {}
     candidates: list[int] = []
 
     for i in range(len(trip)):
         if is_target[i]:
             best = [arr[i]] * width
-            how = [(i, -1)] * width
+            how = [(i, -1, False)] * width
         elif arr_group[i] in ends:
             seated.pop(trip[i], None)  # never change in, nor sit through, the start or the end
             continue
         else:
-            state = seated.get(trip[i])
+            s = seated.get(trip[i])
             best, how = (
-                (state[0][:], state[1][:]) if state else ([_NEVER] * width, [(-1, -1)] * width)
+                (value[s][:], plan[s][:])
+                if s is not None
+                else ([_NEVER] * width, [(-1, -1, False)] * width)
             )
+            # the linked trip's first hop leaves this hop's last stop a little later, so it came
+            # first in the scan; the link rule lets no other stop of either trip share that group
+            s = seated.get(links.get(trip[i], -1))
+            if s is not None and dep_group[s] == arr_group[i] and dep[s] >= arr[i]:
+                for j in range(width):
+                    if value[s][j] < best[j]:
+                        best[j] = value[s][j]
+                        how[j] = (i, s, True)
             there = profile.get(arr_group[i])
             ready, limit = arr[i] + umstieg_min, arr[i] + MAX_WARTEN_MIN
             k = bisect_right(there[0], -ready) - 1 if there is not None else -1
@@ -227,15 +259,15 @@ def _scan(
                                 a, b = value[x][j - 1], x
                     if a < best[j]:
                         best[j] = a
-                        how[j] = (i, b)
+                        how[j] = (i, b, False)
             if best[-1] == _NEVER:
                 continue
-        seated[trip[i]] = (best, how)
+        seated[trip[i]] = i
         value[i] = best
         plan[i] = how
         if is_origin[i]:
             candidates.append(i)
-        if (c := called[i]) is not None and c < dep[i]:
+        if (c := called.get(trip[i])) is not None and c < dep[i]:
             continue  # the trip left a start EVA before, so nobody changes onto it
 
         negs, hops_out = leaving.setdefault(dep_group[i], ([], []))
@@ -257,15 +289,18 @@ def _scan(
 
     def legs_from(i: int, j: int) -> tuple[Leg, ...]:
         legs: list[Leg] = []
+        durch = False
         while True:
-            out, after = plan[i][j]
-            legs.append(Leg(trip[i], linie[trip[i]], dep_eva[i], dep[i], arr_eva[out], arr[out]))
+            out, after, through = plan[i][j]
+            g = Leg(trip[i], linie[trip[i]], dep_eva[i], dep[i], arr_eva[out], arr[out], durch)
+            legs.append(g)
             if after < 0:
                 return tuple(legs)
-            i, j = after, j - 1
+            i, j, durch = after, j if through else j - 1, through
 
     # the three steps of the docstring, in scan time (for `an` the reversed day); step 1 compares
-    # the boardings of one train, which differ only when it calls at start EVAs of two groups
+    # the boardings of one train, which differ only when it calls at start EVAs of two groups;
+    # j counts transfers without the stays on board into a linked trip, like `umstiege`
     per_first: dict[int, tuple[tuple[int, int, int], tuple[Leg, ...]]] = {}
     for i in candidates:
         best = value[i]
@@ -286,8 +321,12 @@ def _scan(
     ]
 
     if bezug == "an":
+        # in travel order a leg is `durch` when the leg after it was in the reversed day
         kept = [
-            tuple(Leg(g.fahrt, g.linie, g.an_eva, -g.an, g.ab_eva, -g.ab) for g in legs[::-1])
+            tuple(
+                Leg(g.fahrt, g.linie, g.an_eva, -g.an, g.ab_eva, -g.ab, d)
+                for g, d in zip(legs[::-1], [False, *(h.durch for h in legs[:0:-1])], strict=True)
+            )
             for legs in kept
         ]
     return sorted(

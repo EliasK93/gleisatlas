@@ -459,3 +459,109 @@ def test_without_a_connection_within_6_hours_one_within_12_hours_is_found():
     assert [c.legs[0].linie for c in found] == ["IC 2"]
     far = (43, "IC 3", [("A", None, 480), ("Z", 1300, None)])  # 13 hours after the window
     assert run([far], {"A"}, {"Z"}, 480, 510) == []
+
+
+# RE 11 as the feed cuts it: G 09:07 -> N 10:40, then a new trip N 10:41 -> E 10:50, which
+# continues the first; an ICE reaches G from K, and an RB runs G 09:10 -> E 11:30
+SPLIT = [
+    (60, "ICE", [("K", None, 516), ("G", 536, None)]),
+    (61, "RE 11", [("G", None, 547), ("N", 640, None)]),
+    (62, "RE 11", [("N", None, 641), ("E", 650, None)]),
+    (64, "RB 4", [("G", None, 550), ("E", 690, None)]),
+]
+PIECE1 = Leg(61, "RE 11", "G", 547, "N", 640)
+PIECE2 = Leg(62, "RE 11", "N", 641, "E", 650, durch=True)
+
+
+def split(
+    von: str,
+    start: int,
+    ende: int,
+    *,
+    trains: list[Train] = SPLIT,
+    nach: str = "E",
+    weiter: dict[int, int] | None = None,
+    bezug: Literal["ab", "an"] = "ab",
+    umstieg_min: int = 5,
+) -> list[Connection]:
+    """A search on `trains`; `weiter` is the column of the links, None leaves it out."""
+    trips = fahrten([(f, linie, REGIONAL, [DAY]) for f, linie, _ in trains])
+    if weiter is not None:
+        links = pl.col("fahrt").replace_strict(weiter, default=None, return_dtype=pl.Int32)
+        trips = trips.with_columns(weiter=links)
+    stops = [(f, e, e, an, ab) for f, _, rows in trains for e, an, ab in rows]
+    return search(
+        fahrten_df=trips,
+        halte_df=halte(stops),
+        von=frozenset({von}),
+        nach=frozenset({nach}),
+        start=start,
+        ende=ende,
+        bezug=bezug,
+        umstieg_min=umstieg_min,
+    )
+
+
+@pytest.mark.parametrize(("bezug", "start", "ende"), [("ab", 545, 548), ("an", 645, 655)])
+def test_a_train_the_feed_cuts_in_two_is_one_ride_without_a_change(
+    bezug: Literal["ab", "an"], start: int, ende: int
+):
+    # one minute at N is below the 5-minute slack, but staying on board is no change
+    found = split("G", start, ende, weiter={61: 62}, bezug=bezug)
+    assert found == [Connection(legs=(PIECE1, PIECE2))]
+    assert found[0].umstiege == 0
+
+
+@pytest.mark.parametrize("weiter", [None, {}])
+def test_without_the_link_the_two_pieces_are_a_change_that_needs_the_slack(
+    weiter: dict[int, int] | None,
+):
+    # without the column, or with it empty, the 1-minute change at N needs a slack of 1
+    assert split("G", 545, 548, weiter=weiter) == []
+    [found] = split("G", 545, 548, weiter=weiter, umstieg_min=1)
+    assert found == Connection(legs=(PIECE1, Leg(62, "RE 11", "N", 641, "E", 650)))
+    assert found.umstiege == 1
+
+
+def test_a_feeder_and_the_two_pieces_beat_a_later_arrival_with_one_change():
+    # K -> E: the ICE, then the RE 11 through N arrives at 10:50 with one change, the RB at 11:30
+    ice = Leg(60, "ICE", "K", 516, "G", 536)
+    found = split("K", 510, 520, weiter={61: 62})
+    assert found == [Connection(legs=(ice, PIECE1, PIECE2))]
+    assert found[0].umstiege == 1
+    # without the link the RE 11 needs two changes (with a slack of 1) and the RB wins
+    rb = Leg(64, "RB 4", "G", 550, "E", 690)
+    assert split("K", 510, 520, umstieg_min=1) == [Connection(legs=(ice, rb))]
+
+
+THROUGH_V_TO_Z = [
+    Connection(
+        legs=(Leg(70, "RE 11", "V", 480, "L", 540), Leg(71, "RE 11", "L", 541, "Z", 600, True))
+    )
+]
+
+
+def test_no_feeder_changes_onto_the_next_piece_of_a_train_that_left_the_start():
+    # RE 11 runs V 08:00 -> L 09:00, then on as a new trip L 09:01 -> Q -> Z 10:00; the ICE
+    # leaves V at 08:10 for Q. Changing from the ICE onto the second piece at Q would pass V
+    # seated, and as the later departure it would replace the direct row
+    trains = [
+        (70, "RE 11", [("V", None, 480), ("L", 540, None)]),
+        (71, "RE 11", [("L", None, 541), ("Q", 570, 570), ("Z", 600, None)]),
+        (72, "ICE", [("V", None, 490), ("Q", 540, None)]),
+    ]
+    found = split("V", 470, 520, trains=trains, nach="Z", weiter={70: 71})
+    assert found == THROUGH_V_TO_Z
+
+
+def test_bezug_an_no_change_off_a_train_whose_next_piece_reaches_the_destination():
+    # RE 11 runs V 08:00 -> Q 08:30 -> L 09:00, then on as a new trip to Z at 10:00; the ICE
+    # leaves Q at 08:40 for Z 09:55. Changing off the first piece at Q would leave a train that
+    # reaches Z itself, and as the earlier arrival it would replace the direct row
+    trains = [
+        (70, "RE 11", [("V", None, 480), ("Q", 510, 510), ("L", 540, None)]),
+        (71, "RE 11", [("L", None, 541), ("Z", 600, None)]),
+        (72, "ICE", [("Q", None, 520), ("Z", 595, None)]),
+    ]
+    found = split("V", 590, 610, trains=trains, nach="Z", weiter={70: 71}, bezug="an")
+    assert found == THROUGH_V_TO_Z

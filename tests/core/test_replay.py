@@ -526,6 +526,46 @@ def test_the_arrivals_of_independent_legs_sum_to_one_minus_the_failed_and_the_ca
     assert sum(s for _, s in stats.arrivals) == pytest.approx(1 - (4 + 4) / 12)
 
 
+@pytest.mark.parametrize("min_n", [1, 15])
+def test_staying_on_board_into_the_trains_next_piece_needs_no_slack(min_n: int):
+    # RE 11 cut in two at N: G 09:07 -> N 10:40, then N 10:41 -> E 10:50 as another trip; both on
+    # time, the 1-minute plan holds with a slack of 5 (a day-by-day replay and as independent)
+    first = Leg(61, "RE 11", "G", 547, "N", 640)
+    second = Leg(62, "RE 11", "N", 641, "E", 650, durch=True)
+    rows = frame(
+        [
+            *ride(MON, "p1", "RE11:G", "G", "N", (547, 0), (640, 0)),
+            *ride(MON, "p2", "RE11:N", "N", "E", (641, 0), (650, 0)),
+        ]
+    )
+    [stats] = replay([Connection(legs=(first, second))], rows, TUE, NO_GROUPS, min_n=min_n)
+    # one train without a change: a thin sample keeps its days and is only flagged
+    assert (stats.n, stats.median, stats.unabhaengig) == (1, 650.0, False)
+    assert stats.wenig_daten == (min_n > 1)
+    assert stats.transfers == (TransferStats(risk=0.0, p80=0.0, p90=0.0, p95=0.0),)
+
+
+def test_combined_as_independent_staying_on_board_is_never_missed():
+    # RE 1, the change to RE 2 at B, and RE 2 on as a new trip C 10:01 -> D 10:10. Tuesday's
+    # RE 2 is 10 late at C and so is its second piece; paired with Monday's on-time second piece
+    # the stay on board would be "missed", though it is the same train
+    on = Leg(fahrt=3, linie="RE 2", ab_eva="C", ab=601, an_eva="D", an=610, durch=True)
+    rows = frame(
+        [
+            *ride(MON, "a1", "RE1:A", "A", "B", (480, 0), (520, 0)),
+            *ride(MON, "b1", "RE2:B2", "B2", "C", (530, 0), (600, 0)),
+            *ride(MON, "c1", "RE2:C", "C", "D", (601, 0), (610, 0)),
+            *ride(TUE, "a2", "RE1:A", "A", "B", (480, 0), (520, 0)),
+            *ride(TUE, "b2", "RE2:B2", "B2", "C", (530, 0), (600, 10)),
+            *ride(TUE, "c2", "RE2:C", "C", "D", (601, 10), (610, 10)),
+        ]
+    )
+    [stats] = replay([Connection(legs=(RE1, RE2, on))], rows, WED, NO_GROUPS)
+    assert (stats.n, stats.unabhaengig) == (2, True)
+    assert [t.risk for t in stats.transfers] == [0.0, 0.0]
+    assert sum(s for _, s in stats.arrivals) == pytest.approx(1)
+
+
 def test_a_connection_without_history_has_no_arrivals():
     [stats] = replay([CHANGE], FOUR_DAYS, date(2026, 11, 1), NO_GROUPS)
     assert (stats.n, stats.arrivals) == (0, ())
