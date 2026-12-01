@@ -94,7 +94,7 @@ On Azure the same step is the daily job `python -m pipeline.gtfs` ([planner.md](
 | File | Keys |
 |---|---|
 | `gtfs/fv.zip`, `gtfs/rv.zip` | The downloaded feeds, replaced only by a download that is a zip file |
-| `plan_fahrten.parquet` | `fahrt`, `linie`, `kategorie`, `tage`: the rail trips of the feeds with a date from today on (about 87,000, 0.7 MB) |
+| `plan_fahrten.parquet` | `fahrt`, `linie`, `kategorie`, `tage`, `weiter`: the rail trips of the feeds with a date from today on (about 87,000, 0.7 MB) |
 | `plan_halte.parquet` | `fahrt`, `eva`, `gruppe`, `an`, `ab`: their stops that map to an EVA, in planned time order (about 1.2 million rows, 6.7 MB) |
 | `gruppen.parquet` | `eva`, `gruppe`: the station group of every EVA (20 KB) |
 | `replay.parquet` | The columns of `fahrten.parquet` for the last `REPLAY_DAYS` = 120 days, sorted by `eva`, `day`, `trip` and `num`, in row groups of `FAHRTEN_ROW_GROUP` rows (about 350 MB, 56 million rows) |
