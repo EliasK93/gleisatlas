@@ -1,7 +1,7 @@
 """The planned timetable of the planner: the free long-distance and regional feeds of gtfs.de
-(CC BY 4.0, DELFI e.V.), read into `plan_fahrten.parquet` (the trips with their line, category and
-dates), `plan_halte.parquet` (their stops as our EVAs with planned minutes) and `gruppen.parquet`
-(the station group of every EVA)."""
+(CC BY 4.0, DELFI e.V.), read into `plan_fahrten.parquet` (the trips with their line, category,
+dates and the trip that continues them as the same train), `plan_halte.parquet` (their stops as
+our EVAs with planned minutes) and `gruppen.parquet` (the station group of every EVA)."""
 
 import os
 import shutil
@@ -239,6 +239,39 @@ def _read_feed(name: str, path: Path, today: date) -> Feed:
     return Feed(trips, times, stops)
 
 
+def _through_links(trips: pl.DataFrame, halte: pl.DataFrame) -> pl.DataFrame:
+    """(fahrt, weiter): trip B continues trip A when both are of one feed and line and share a
+    date, A's last and B's first stop share a group, B leaves 0 to 3 minutes after A arrives,
+    together they visit no group twice but the one they join at (which keeps out turnarounds and
+    ring laps), and of the pairs left A has no other B and B no other A. `trips` has trip_id too."""
+    stops = halte.group_by("fahrt", maintain_order=True).agg(
+        groups=pl.col("gruppe"), an=pl.col("an").last(), ab=pl.col("ab").first()
+    )
+    ends = trips.select(
+        "fahrt", "linie", "tage", feed=pl.col("trip_id").str.extract(r"^([^:]*):")
+    ).join(stops, on="fahrt")
+    same = ["feed", "linie"]
+    # The minute is part of the join key (each A at its arrival and the three minutes after), so
+    # the join never builds the pairs of a busy station that are minutes or hours apart.
+    arriving = ends.select("fahrt", *same, gruppe=pl.col("groups").list.last(), an="an")
+    a = pl.concat(arriving.with_columns(ab=pl.col("an") + k) for k in range(4)).drop("an")
+    b = ends.select(*same, weiter="fahrt", gruppe=pl.col("groups").list.first(), ab="ab")
+    lists = ends.select("fahrt", "tage", "groups")
+    pairs = (
+        a.join(b, on=[*same, "gruppe", "ab"])
+        .join(lists, on="fahrt")
+        .join(lists.rename(lambda c: f"{c}_b"), left_on="weiter", right_on="fahrt_b")
+        .filter(pl.col("tage").list.set_intersection("tage_b").list.len() > 0)
+        .filter(
+            pl.concat_list("groups", "groups_b").list.n_unique()
+            == pl.col("groups").list.len() + pl.col("groups_b").list.len() - 1
+        )
+    )
+    return pairs.filter((pl.len().over("fahrt") == 1) & (pl.len().over("weiter") == 1)).select(
+        "fahrt", "weiter"
+    )
+
+
 def read_plan(feeds: Mapping[str, Path], stations: pl.DataFrame, today: date) -> Plan:
     """The two plan tables and the group table from the feed files (name to zip) and our stations
     (eva, name, lat, lon), for the dates from `today` on, and the summary line.
@@ -247,7 +280,8 @@ def read_plan(feeds: Mapping[str, Path], stations: pl.DataFrame, today: date) ->
     `fahrt` numbers them densely from 0 in the order of the feed's name and trip ID. Its stops
     are those that map, ordered by planned time (the stop numbers can run out of order), `an` is
     null at the first and `ab` at the last of them. A stop with neither time is left out, a stop
-    with one of the two has it as both."""
+    with one of the two has it as both. `weiter`, the last column of the trip table, is the `fahrt`
+    that continues the trip as the same train (`_through_links`), null for most."""
     parts = [_read_feed(name, path, today) for name, path in feeds.items()]
     trips = pl.concat(p.trips for p in parts)
     times = pl.concat(p.times for p in parts)
@@ -272,9 +306,7 @@ def read_plan(feeds: Mapping[str, Path], stations: pl.DataFrame, today: date) ->
         .with_row_index("fahrt")
         .with_columns(pl.col("fahrt").cast(pl.Int32))
     )
-    plan_trips = (
-        trips.join(kept, on="trip_id").sort("fahrt").select("fahrt", "linie", "kategorie", "tage")
-    )
+    kept_trips = trips.join(kept, on="trip_id").sort("fahrt")
     first = pl.int_range(pl.len()).over("fahrt") == 0
     last = pl.int_range(pl.len()).over("fahrt") == pl.len().over("fahrt") - 1
     halte = (
@@ -288,6 +320,9 @@ def read_plan(feeds: Mapping[str, Path], stations: pl.DataFrame, today: date) ->
             ab=pl.when(~last).then(pl.col("ab")),
         )
         .cast({"an": pl.Int16, "ab": pl.Int16})
+    )
+    plan_trips = kept_trips.select("fahrt", "linie", "kategorie", "tage").join(
+        _through_links(kept_trips, halte), on="fahrt", how="left"
     )
     share = 100 * joined.height / times.height if times.height else 0.0
     tage = plan_trips["tage"].explode().drop_nulls()

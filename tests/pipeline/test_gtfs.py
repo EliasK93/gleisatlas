@@ -145,7 +145,9 @@ def test_the_trip_table_holds_the_line_the_category_and_the_dates(feeds):
         "linie": pl.String,
         "kategorie": pl.String,
         "tage": pl.List(pl.Date),
+        "weiter": pl.Int32,
     }
+    assert trips["weiter"].null_count() == trips.height
     every_day = [*days((12, 14), (16, 30)), date(2026, 12, 1)]  # the 15th is removed
     weekdays = days((12, 13), (16, 20), (23, 27), (30, 30))  # Dec 1 is past the calendar's end
     assert trips.select("linie", "kategorie").rows() == [
@@ -231,6 +233,101 @@ def test_a_feed_that_ended_before_today_gives_empty_tables(feeds):
     assert trips.schema["tage"] == pl.List(pl.Date)
     assert halte.schema["an"] == pl.Int16
     assert summary == "gtfs: 0.0 % of 0 stop times mapped, 0 trips, dates none"
+
+
+def mini_feed(*trips: tuple[str, str, str, list[tuple[str, str]]]) -> dict[str, str]:
+    """A feed over the stops of FV (10 Alpha, 11 Beta, 12 Gamma) with the lines RE 1 (r1) and
+    RE 2 (r2), every day (s1), weekdays (s2) or weekends (s3). A trip is (id, route, service,
+    [(stop, time)])."""
+    stop_times = "".join(
+        f"{trip},{at}:00,{at}:00,{stop},{n}\n"
+        for trip, _, _, stops in trips
+        for n, (stop, at) in enumerate(stops, start=1)
+    )
+    return {
+        "stops.txt": FV["stops.txt"],
+        "routes.txt": "route_id,route_short_name,route_long_name,route_type\n"
+        "r1,RE 1,,2\nr2,RE 2,,2\n",
+        "trips.txt": "route_id,service_id,trip_id\n"
+        + "".join(f"{r},{s},{t}\n" for t, r, s, _ in trips),
+        "stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+        + stop_times,
+        "calendar.txt": CALENDAR
+        + "\n1,1,1,1,1,1,1,20261101,20261130,s1\n1,1,1,1,1,0,0,20261101,20261130,s2\n"
+        "0,0,0,0,0,1,1,20261101,20261130,s3\n",
+    }
+
+
+def weiter_of(tmp_path: Path, *trips: tuple[str, str, str, list[tuple[str, str]]]) -> list:
+    """The `weiter` column of the trips, which `fahrt` numbers in the order of their IDs."""
+    feeds = {"fv": zipped(tmp_path / "fv.zip", mini_feed(*trips))}
+    return build(feeds, STATIONS, TODAY)[0]["weiter"].to_list()
+
+
+def split_train(second: str = "09:01", **second_trip: str) -> list:
+    """A train over Alpha, Beta (09:00) and Gamma, cut at Beta into two trips."""
+    route, service = second_trip.get("route", "r1"), second_trip.get("service", "s1")
+    return [
+        ("t1", "r1", "s1", [("10", "08:00"), ("11", "09:00")]),
+        ("t2", route, service, [("11", second), ("12", "10:00")]),
+    ]
+
+
+def test_a_train_split_at_one_stop_links_its_first_trip_to_the_second(tmp_path):
+    assert weiter_of(tmp_path, *split_train()) == [1, None]
+
+
+def test_the_trips_may_meet_in_the_same_minute_but_not_four_minutes_apart(tmp_path):
+    assert weiter_of(tmp_path, *split_train("09:00")) == [1, None]
+    assert weiter_of(tmp_path, *split_train("09:03")) == [1, None]
+    assert weiter_of(tmp_path, *split_train("09:04")) == [None, None]
+    assert weiter_of(tmp_path, *split_train("08:59")) == [None, None]
+
+
+def test_trips_with_overlapping_days_link(tmp_path):
+    assert weiter_of(tmp_path, *split_train(service="s2")) == [1, None]  # every day, weekdays
+
+
+def test_trips_with_disjoint_days_do_not_link(tmp_path):
+    (t1, route, _, stops), second = split_train(service="s3")
+    assert weiter_of(tmp_path, (t1, route, "s2", stops), second) == [
+        None,
+        None,
+    ]  # weekdays, weekends
+
+
+def test_trips_of_another_line_do_not_link(tmp_path):
+    assert weiter_of(tmp_path, *split_train(route="r2")) == [None, None]
+
+
+def test_a_turnaround_next_to_a_real_continuation_does_not_block_it(tmp_path):
+    back = ("t3", "r1", "s1", [("11", "09:02"), ("10", "10:00")])
+    assert weiter_of(tmp_path, *split_train(), back) == [1, None, None]
+
+
+def test_two_candidates_on_either_side_give_no_link(tmp_path):
+    second = [("11", "09:01"), ("12", "10:00")]
+    assert weiter_of(
+        tmp_path, split_train()[0], ("t2", "r1", "s1", second), ("t3", "r1", "s1", second)
+    ) == [None, None, None]
+    first = [("10", "08:00"), ("11", "09:00")]
+    assert weiter_of(
+        tmp_path, ("t1", "r1", "s1", first), ("t2", "r1", "s1", first), split_train()[1]
+    ) == [None, None, None]
+
+
+def test_a_trip_that_runs_back_over_a_station_of_the_first_gives_no_link(tmp_path):
+    back = ("t2", "r1", "s1", [("11", "09:01"), ("10", "10:00")])
+    assert weiter_of(tmp_path, split_train()[0], back) == [None, None]
+
+
+def test_trips_of_two_feeds_do_not_link(tmp_path):
+    first, second = split_train()
+    feeds = {
+        "fv": zipped(tmp_path / "fv.zip", mini_feed(first)),
+        "rv": zipped(tmp_path / "rv.zip", mini_feed(second)),
+    }
+    assert build(feeds, STATIONS, TODAY)[0]["weiter"].to_list() == [None, None]
 
 
 def test_download_writes_the_zips_and_leaves_other_files_alone(tmp_path):
