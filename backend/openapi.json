@@ -3722,6 +3722,10 @@
      "an": {
       "type": "integer",
       "title": "An"
+     },
+     "durch": {
+      "type": "boolean",
+      "title": "Durch"
      }
     },
     "type": "object",
@@ -3732,7 +3736,8 @@
      "ab",
      "nach_eva",
      "nach_name",
-     "an"
+     "an",
+     "durch"
     ],
     "title": "Teilstrecke",
     "description": "One train of a connection; times are planned, in minutes since the date's midnight."

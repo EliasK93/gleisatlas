@@ -345,6 +345,7 @@ class Teilstrecke(BaseModel):
     nach_eva: str
     nach_name: str
     an: int
+    durch: bool  # true when this leg continues the previous one in the same train, without a change
 
 
 class Umstieg(BaseModel):
@@ -372,7 +373,8 @@ class Verbindung(BaseModel):
     ausfallrisiko: float | None  # share of days cancelled at a boarding or alighting stop
     puenktlich: float | None  # share of days arriving less than 6 minutes late
     frist_anteil: float | None  # share of days arriving by `frist`; None without a deadline
-    wechsel: list[Umstieg]  # one per change, in travel order
+    # one per change, in travel order; a stay on board into a `durch` leg is no change
+    wechsel: list[Umstieg]
     # the actual arrivals by minute; the shares sum to 1 minus the cancelled and failed share
     ankuenfte: list[Ankunft]
 

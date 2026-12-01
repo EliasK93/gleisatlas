@@ -390,6 +390,58 @@ def test_a_station_without_arrivals_or_a_bad_request_is_answered_with_404_or_422
     assert planner.get("/umstiegszeit", params=params).status_code == status
 
 
+def test_a_train_the_feed_cut_in_two_is_one_row_without_a_change(planner: TestClient):
+    # RE 11 A 13:00 -> B 13:30 continues as a second trip B 13:31 -> C 14:00 (`weiter` on the
+    # first); the past has the two pieces as separate trains
+    plan = pl.read_parquet(main.PLAN_FAHRTEN_PATH)
+    halte = pl.read_parquet(main.PLAN_HALTE_PATH)
+    pieces = [(6, [A, B], [None, 810], [780, None]), (7, [B, C], [None, 840], [811, None])]
+    new_plan = pl.DataFrame(
+        {
+            "fahrt": [6, 7],
+            "linie": ["RE 11"] * 2,
+            "kategorie": ["regional"] * 2,
+            "tage": [[date(2026, 11, 16), date(2026, 11, 17)]] * 2,
+            "weiter": [7, None],
+        },
+        schema_overrides={"fahrt": pl.Int32, "weiter": pl.Int32},
+    )
+    new_halte = pl.DataFrame(
+        [
+            (f, e, e, an, ab)
+            for f, evas, ans, abs_ in pieces
+            for e, an, ab in zip(evas, ans, abs_, strict=True)
+        ],
+        schema=halte.schema,
+        orient="row",
+    )
+    pl.concat([plan.with_columns(weiter=pl.lit(None, pl.Int32)), new_plan]).write_parquet(
+        main.PLAN_FAHRTEN_PATH
+    )
+    pl.concat([halte, new_halte]).write_parquet(main.PLAN_HALTE_PATH)
+    rows = [
+        r
+        for day in MONDAYS
+        for r in ride(day, f"re11a-{day}", "RE11:A", A, B, (780, 0), (810, 0))
+        + ride(day, f"re11b-{day}", "RE11:B", B, C, (811, 0), (840, 0))
+    ]
+    pl.concat(
+        [
+            pl.read_parquet(main.REPLAY_PATH),
+            pl.DataFrame(rows, schema=ROW_COLUMNS, orient="row"),
+        ]
+    ).sort("eva").write_parquet(main.REPLAY_PATH)
+
+    [row] = verbindungen(planner, zeit="12:30", fenster=60)["verbindungen"]
+    assert (row["ab"], row["an"], row["umstiege"]) == (780, 840, 0)
+    assert [(t["linie"], t["durch"]) for t in row["teilstrecken"]] == [
+        ("RE 11", False),
+        ("RE 11", True),
+    ]
+    assert row["wechsel"] == []
+    assert row["n"] > 0
+
+
 TWIN_TRIPS = [(0, "IC 55"), (1, "ICE 43")]  # both A 09:11 -> C 10:21 in the feed
 
 

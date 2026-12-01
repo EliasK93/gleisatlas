@@ -1928,6 +1928,7 @@ def verbindungen(
                         nach_eva=leg.an_eva,
                         nach_name=names.get(leg.an_eva, leg.an_eva),
                         an=leg.an,
+                        durch=leg.durch,
                     )
                     for leg, feed in zip(c.legs, lines, strict=True)
                 ],
@@ -1940,7 +1941,9 @@ def verbindungen(
                 puenktlich=s.punctual_share,
                 frist_anteil=s.deadline_share,
                 wechsel=[
-                    Umstieg(risiko=t.risk, p80=t.p80, p90=t.p90, p95=t.p95) for t in s.transfers
+                    Umstieg(risiko=t.risk, p80=t.p80, p90=t.p90, p95=t.p95)
+                    for t, after in zip(s.transfers, c.legs[1:], strict=True)
+                    if not after.durch
                 ],
                 ankuenfte=[Ankunft(an=a, anteil=share) for a, share in s.arrivals],
             )
