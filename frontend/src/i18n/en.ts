@@ -438,6 +438,7 @@ export const en: Record<keyof typeof de, string> = {
   "plan.route": "Journey",
   "plan.change": "Transfer at {station} ({min} min) worked in {share}.",
   "plan.changeNone": "Transfer at {station} ({min} min): never reached.",
+  "plan.through": "Continues without a change at {station}",
   "plan.changeNeed": "{min} min would have been enough for 9 of 10.",
   "plan.alternative": "With the connection at {time} ({diff} min): {share}",
   "plan.alternativeDirect": "With the connection at {time} ({diff} min): no transfer",

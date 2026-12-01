@@ -967,6 +967,7 @@ const leg = (
   nach_eva: PLACES[nach][0],
   nach_name: PLACES[nach][1],
   an,
+  durch: false,
 });
 /**
  * A connection with history; `frist_anteil` follows from the median against the deadline. Its past

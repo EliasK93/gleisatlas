@@ -447,6 +447,7 @@ export const de = {
   "plan.route": "Fahrtverlauf",
   "plan.change": "Umstieg in {station} ({min} min) klappte in {share}.",
   "plan.changeNone": "Umstieg in {station} ({min} min): an keinem Tag erreicht.",
+  "plan.through": "Weiterfahrt ohne Umstieg in {station}",
   "plan.changeNeed": "Für 9 von 10 hätten {min} min gereicht.",
   "plan.alternative": "Mit der Verbindung um {time} ({diff} min): {share}",
   "plan.alternativeDirect": "Mit der Verbindung um {time} ({diff} min): ohne Umstieg",

@@ -793,24 +793,34 @@ function Results({
   );
 }
 
-/** The line names of a leg: a merged leg ("IC 55 / ICE 43") is one badge per train. */
+/** The transfer after leg `i`; none when the next leg continues in the same train or there is no
+ * next leg. `wechsel` has one entry per real change, so it is indexed by the changes before. */
+const changeAfter = (v: Verbindung, i: number) =>
+  v.teilstrecken[i + 1] && !v.teilstrecken[i + 1].durch
+    ? v.wechsel[v.teilstrecken.slice(1, i + 1).filter((l) => !l.durch).length]
+    : undefined;
+
+/** The line names of a leg: a merged leg ("IC 55 / ICE 43") is one badge per train; a leg that
+ * continues the previous one in the same train adds none. */
 const Trains = ({ v }: { v: Verbindung }) => (
   <span className="flex min-w-0 flex-wrap items-center gap-1">
-    {v.teilstrecken.map((leg, i) => (
-      <Fragment key={i}>
-        {i > 0 && (
-          <span aria-hidden="true" className="text-[11px] text-text-3">
-            ›
-          </span>
-        )}
-        {leg.linie.split(" / ").map((name, j) => (
-          <Fragment key={name}>
-            {j > 0 && <span className="text-[11px] text-text-3">/</span>}
-            <Badge>{name}</Badge>
-          </Fragment>
-        ))}
-      </Fragment>
-    ))}
+    {v.teilstrecken.map((leg, i) =>
+      leg.durch ? null : (
+        <Fragment key={i}>
+          {i > 0 && (
+            <span aria-hidden="true" className="text-[11px] text-text-3">
+              ›
+            </span>
+          )}
+          {leg.linie.split(" / ").map((name, j) => (
+            <Fragment key={name}>
+              {j > 0 && <span className="text-[11px] text-text-3">/</span>}
+              <Badge>{name}</Badge>
+            </Fragment>
+          ))}
+        </Fragment>
+      ),
+    )}
   </span>
 );
 
@@ -1008,8 +1018,9 @@ function Chips({ v, puffer }: { v: Verbindung; puffer: number }) {
           <span aria-hidden="true">✕ {pct(v.ausfallrisiko)}</span>
         </span>
       )}
-      {v.wechsel.map((w, i) => {
-        const at = v.teilstrecken[i];
+      {v.teilstrecken.map((at, i) => {
+        const w = changeAfter(v, i);
+        if (!w) return null;
         const ok = held(w.risiko);
         const label =
           ok === null
@@ -1075,8 +1086,8 @@ function Details({
       <div className="flex flex-col gap-1 rounded-xl border border-border bg-surface p-3 text-[13px]">
         {v.teilstrecken.map((leg, i) => {
           const next = v.teilstrecken[i + 1];
-          const w = v.wechsel[i];
-          const ok = w && held(w.risiko);
+          const w = changeAfter(v, i);
+          const ok = w ? held(w.risiko) : null;
           return (
             <Fragment key={i}>
               <Stop time={leg.ab} station={leg.von_name}>
@@ -1096,6 +1107,11 @@ function Details({
                       })}
                   {w.p90 !== null &&
                     ` ${t("plan.changeNeed", { min: Math.max(0, Math.ceil(w.p90)) })}`}
+                </p>
+              )}
+              {next?.durch && (
+                <p className="my-1 ml-[60px] px-3 text-text-3">
+                  {t("plan.through", { station: leg.nach_name })}
                 </p>
               )}
             </Fragment>

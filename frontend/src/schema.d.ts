@@ -971,6 +971,8 @@ export interface components {
             nach_name: string;
             /** An */
             an: number;
+            /** Durch */
+            durch: boolean;
         };
         /**
          * Trend

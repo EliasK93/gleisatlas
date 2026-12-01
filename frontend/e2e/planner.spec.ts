@@ -563,6 +563,36 @@ test.describe("desktop", () => {
       await expect(change.getByRole("region")).toContainText(text);
   });
 
+  test("a leg that continues in the same train has no badge, no transfer chip and a line instead of a change", async ({
+    page,
+  }) => {
+    await open(page, BASE, {
+      verbindungen: (q) => {
+        const v = verbindungenFixture(q);
+        const [first, second] = v.verbindungen[2].teilstrecken;
+        const through = {
+          ...v.verbindungen[2],
+          umstiege: 0,
+          wechsel: [],
+          teilstrecken: [
+            { ...first, linie: "RE 11" },
+            { ...second, linie: "RE 11", ab: first.an + 1, durch: true },
+          ],
+        };
+        return { ...v, verbindungen: [through] };
+      },
+    });
+    const train = row(page, "8:20");
+    await expect(train.getByText("RE 11", { exact: true })).toHaveCount(1);
+    await expect(train.getByRole("link", { name: /Umstieg in/ })).toHaveCount(0);
+    await train.getByRole("button", { expanded: false }).click();
+    await expect(train.getByRole("region")).toContainText(
+      "Weiterfahrt ohne Umstieg in Koblenz Hbf",
+    );
+    await expect(train.getByRole("region")).not.toContainText("klappte");
+    await expect(train.getByRole("region").getByText("RE 11", { exact: true })).toHaveCount(2);
+  });
+
   test("the meta line names the day type the API counted", async ({ page }) => {
     // A Thursday that is a public holiday counts as a Sunday.
     await open(page, BASE, {
