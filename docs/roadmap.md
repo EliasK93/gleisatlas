@@ -120,6 +120,15 @@ The gate's run time, measured on the development machine: 787 s before (e2e 502 
 - [x] Locally the phone project runs only the tests tagged `@phone`, CI runs both projects in full: e2e 817 → 549 runs locally (re-check: `npx playwright test --list --project mobile` in `frontend/` lists 92 tests, with `CI=1` set 479)
 - Measured and dropped: `fullyParallel` (no gain, the suite is bound by CPU, not by long files) and e2e against the production preview (about 15 % faster, but about 20 tests would need rewriting for the CSP).
 
+## UI review
+A review of nine pages with [unslop](https://github.com/heydamir/unslop) in its audit mode, light and dark, desktop and phone, with the fixes the product owner picked. The reasons are in the feature docs named under each item.
+- [x] Labels and legends say what is true: "Daten bis" the newest complete day, Halte instead of Fahrten, no Gattung on Live-Lage, hatched instead of lighter thin months, no "bald" while the data note loads (re-check: `frontend/e2e/shell.spec.ts`, "the planner entries are links, not 'bald', until /datenstand has answered"; `zeitverlauf.spec.ts`, "the notes under the chart stand in a column, with the table toggle on the first line")
+- [x] On a phone the Karte's legend sits above the attribution, and Live-Lage starts it collapsed so the 16 state cards keep their room (re-check: `frontend/e2e/map.spec.ts`, "the legend button and the open legend stay clear of the attribution on a phone"; `lage.spec.ts`, "the collapsed attribution button stays clear of the cards on a phone"; details in [map.md](map.md) §3)
+- [x] The station's lines put approximate rows after the solid ones (re-check: `frontend/e2e/station.spec.ts`, "the station's lines put approximate rows after the solid ones and those with too little data last, in both orders"; reason in [map.md](map.md) §3)
+- [x] The planner on a phone folds time and day into one line, so the first result is on the first screen (re-check: `frontend/e2e/planner.spec.ts`, "with both stations set, time and day fold into one line and the first row is on the first screen")
+- [x] One type scale, weights 400/500/600 and the 4 px grid; ESLint fails on anything off the scale (re-check: `npm --prefix frontend run lint`; the scale in [design.md](design.md) §3.2)
+- [x] The heatmap carries colour only, with the value in the tooltip and the table (re-check: `frontend/e2e/heatmap.spec.ts`, "no cell prints a value on any metric: only the cross of an all-cancelled cell is visible text")
+
 ## Next, in order
 Each step gets its own plan and its own section here once it starts.
 1. [x] A docs-only fast path in the gate (section "Gate fast path")
