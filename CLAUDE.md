@@ -75,6 +75,10 @@ Personal and machine-specific rules live in `CLAUDE.local.md` (gitignored).
 - A deliberate shortcut gets a `shortcut:` comment naming its ceiling and when to revisit, and is listed under "Known shortcuts" in its feature doc.
 - `/ponytail-review` on diffs in the review step, `/ponytail-audit` on the whole repo now and then.
 
+### unslop
+- `/unslop` reviews screens and never edits: only its audit mode on the running app, its findings ranked and handed to the product owner, who picks. Its fix passes, redesigns and image generation are not used.
+- The project rules win over its generic advice: theme tokens with a light and a dark set, the message catalogs, the logo, the `animate-pulse` loading skeletons, and screens that are app views rather than landing pages. A clash is reported as a clash, not as a finding.
+
 ### Communication
 - Short and concrete: result first, then what the product owner needs to do.
 - Commands are explained in one line and say which shell they are for.
