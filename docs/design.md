@@ -47,7 +47,7 @@ PLANEN
   → Verbindung planen
   ⇄ Umstieg prüfen
 ────────────
-  Datenstand: Sep 2026 · CC BY 4.0
+  Daten bis 28.11.2026 · CC BY 4.0
   [☀/☾ Hell/Dunkel/System]
 ```
 
@@ -160,7 +160,9 @@ The accent is deliberately **indigo** – it does not sit on the reliability sca
 ### 3.2 Typography
 - **Inter** (variable, via Fontsource CDN; fallback `system-ui`). Calm, very legible at small sizes, has **tabular figures** (`font-variant-numeric: tabular-nums`) – important for times in lists.
 - Scale (rem, base 16 px): 12 (meta) · 13 (labels) · 14 (UI body) · 16 (body text) · 20 (section) · 28 (page title) · 36 (metric value).
-- Weights: 400 text, 500 labels, 600 titles/metrics. No uppercase except small group labels in the sidebar (11 px, letter spacing +0.06 em).
+- 11 px only for small print: chart ticks, train-type badges, the phone tab bar's labels, the search's group headers and line types, the Live-Lage state cards and step blocks, and the planner's separators. The metric tile's value is 32 px.
+- Weights: 400 text, 500 labels, 600 titles/metrics. No uppercase except small group labels in the sidebar (11 px, letter spacing +0.06 em). No negative letter spacing in the UI (the wordmark is an SVG).
+- ESLint (`frontend/eslint.config.js`) fails on a font size, weight or negative letter spacing off this scale.
 
 ### 3.3 Spacing, shapes, depth
 - 4 px grid: 4 · 8 · 12 · 16 · 24 · 32 · 48.
@@ -179,7 +181,7 @@ The accent is deliberately **indigo** – it does not sit on the reliability sca
 
 | Component | Description | shadcn/ui basis |
 |---|---|---|
-| **Metric tile** | Label · value (36 px) · everyday sentence · meta line `n · period` · optional warning badge | Card |
+| **Metric tile** | Label · value (32 px) · everyday sentence · meta line `n · period` · optional warning badge | Card |
 | **Scale badge** | Colour dot + class label ("durchwachsen") | Badge |
 | **Category badge** | S, RB, RE, IC, ICE … monochrome (outline), not colour-coded – colour belongs to reliability | Badge (outline) |
 | **Filter chip** | Label + current value + ▾, opens a popover | Popover + Command |
