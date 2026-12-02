@@ -1,7 +1,15 @@
 import type { Ref } from "react";
 import { t } from "./i18n";
 import { landName } from "./laender";
-import { API_FIELD, figureText, formatDay, offsetText, type Class, type Metric } from "./metrics";
+import {
+  API_FIELD,
+  figureText,
+  formatDay,
+  NBSP,
+  offsetText,
+  type Class,
+  type Metric,
+} from "./metrics";
 import type { components } from "./schema";
 
 type Deutschland = components["schemas"]["Deutschland"];
@@ -66,14 +74,23 @@ export function stateTip(code: string, l: Land | undefined, metric: Metric, toda
 /** The step block: the deviation on the step colour, named by the deviation and the step word. */
 function Step({ metric, g, small }: { metric: Metric; g: Deutschland; small?: boolean }) {
   const step = stepOf(metric, g);
+  // The unit is not a figure: Inter's tabular forms would space out its "%" and its hyphen.
+  const [number, unit] = step.text.split(NBSP);
   return (
     <span
       role="img"
       aria-label={step.label}
       title={step.label}
-      className={`inline-grid shrink-0 place-items-center font-semibold whitespace-nowrap tabular-nums ${step.colours} ${small ? "min-w-16 rounded px-1.5 text-[11px] leading-4" : "min-h-11 min-w-14 rounded-lg px-2 text-[14px]"}`}
+      className={`inline-grid shrink-0 place-items-center font-semibold whitespace-nowrap ${step.colours} ${small ? "min-w-16 rounded px-1.5 text-[11px] leading-4" : "min-h-11 min-w-14 rounded-lg px-2 text-[14px]"}`}
     >
-      {step.text}
+      <span>
+        <span className="tabular-nums">{number}</span>
+        {unit && (
+          <span data-testid="step-unit" className="normal-nums">
+            {NBSP + unit}
+          </span>
+        )}
+      </span>
     </span>
   );
 }
@@ -128,7 +145,7 @@ export function AreaCard({
               <span className="font-normal text-text-2"> · {stationCount(count)}</span>
             )}
           </p>
-          <p className="text-[12.5px] text-text-2">
+          <p className="text-[13px] text-text-2">
             {today ?? formatDay(tag)} · {line}
           </p>
         </div>
@@ -150,7 +167,7 @@ export function AreaCard({
           ),
       )}
       {gap > 0 && (
-        <p className="mt-1.5 text-xs font-[550] text-text-2">{t("map.day.gap", { h: gap })}</p>
+        <p className="mt-1.5 text-xs font-medium text-text-2">{t("map.day.gap", { h: gap })}</p>
       )}
       {onBack && (
         <button

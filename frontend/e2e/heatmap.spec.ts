@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { EMPTY_HEATMAP, heatmapFixture, mockApi, NOT_FOUND, queryOf } from "./fixtures";
+import { EMPTY_HEATMAP, fontsReady, heatmapFixture, mockApi, NOT_FOUND, queryOf } from "./fixtures";
 
 // Scale tokens from theme.css as the browser reports them.
 const R1 = "rgb(33, 102, 172)";
@@ -94,7 +94,68 @@ test.describe("grid (desktop)", () => {
     await expect(card).toContainText("Am unzuverlässigsten: Montag 2–3 Uhr · 59 % pünktlich");
     await expect(card).toContainText("Am zuverlässigsten: Montag 0–1 Uhr · 90 % pünktlich");
     await expect(card.locator("b", { hasText: "59 %" })).toBeVisible();
-    await expect(card).toContainText("3 Felder haben zu wenige Fahrten für eine Aussage.");
+    await expect(card).toContainText("3 Felder haben zu wenige Halte für eine Aussage.");
+  });
+
+  test("Auf einen Blick ends with its content and has no filler subtitle", async ({ page }) => {
+    const card = page.getByRole("region", { name: "Auf einen Blick" });
+    await expect(card).toBeVisible();
+    await expect(card.getByText("Automatisch aus den Daten formuliert")).toHaveCount(0);
+    const grid = (await page.getByTestId("heatmap-grid").boundingBox())!;
+    const glance = (await card.boundingBox())!;
+    // Stretched to the grid's card it would end where that card ends.
+    expect(glance.y + glance.height).toBeLessThan(grid.y + grid.height - 40);
+  });
+
+  test("no cell prints a value on any metric: only the cross of an all-cancelled cell is visible text", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const k of ["", "?k=median", "?k=p90", "?k=ausfall"]) {
+      await page.goto(`/muster/heatmap${k}`);
+      await expect(page.getByRole("table")).toBeVisible();
+      await fontsReady(page);
+      // The labels for screen readers stay.
+      await expect(cell(page, 0, 0).locator(".sr-only")).toContainText("Montag 0–1 Uhr: ");
+      const texts = await page
+        .getByRole("table")
+        .locator('tbody td [aria-hidden="true"]')
+        .allTextContents();
+      // The all-cancelled cell is no cross on the cancellation metric, where it is an ordinary step.
+      expect(
+        texts.filter((x) => x.trim() !== ""),
+        k,
+      ).toEqual(k === "?k=ausfall" ? [] : ["✕"]);
+    }
+  });
+
+  test("the cross in an all-cancelled cell is 11 px in the cancellation text colour, and so in the legend", async ({
+    page,
+  }) => {
+    const cross = cell(page, 0, 8).locator('[aria-hidden="true"]');
+    await expect(cross).toHaveText("✕");
+    await expect(cross).toHaveCSS("font-size", "11px");
+    await expect(cross).toHaveCSS("color", "rgb(255, 255, 255)");
+    const swatch = page.getByText(LEGEND_ONLY_CANCELLED).locator("i");
+    await expect(swatch).toHaveCSS("font-size", "11px");
+    await expect(swatch).toHaveCSS("color", "rgb(255, 255, 255)");
+  });
+
+  test("the cross in the legend swatch is centred in it on both axes", async ({ page }) => {
+    await fontsReady(page);
+    const swatch = page.getByText(LEGEND_ONLY_CANCELLED).locator("i");
+    const off = await swatch.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const glyph = range.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return {
+        x: glyph.left + glyph.width / 2 - (box.left + box.width / 2),
+        y: glyph.top + glyph.height / 2 - (box.top + box.height / 2),
+      };
+    });
+    expect(Math.abs(off.x), "horizontal offset").toBeLessThan(1);
+    expect(Math.abs(off.y), "vertical offset").toBeLessThan(1);
   });
 });
 
@@ -339,3 +400,18 @@ test("after 5 seconds the skeleton says the server is starting, and counts the s
   await page.clock.fastForward(3000);
   await expect(hint).toContainText(/\((8|9|10) s\)/);
 });
+
+test(
+  "Teilen stands beside the title, not on a row of its own",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/muster/heatmap");
+    await expect(page.getByRole("table")).toBeVisible();
+    const title = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+    const share = (await page.getByRole("button", { name: "Teilen" }).boundingBox())!;
+    expect(share.y).toBeLessThanOrEqual(title.y + 2);
+    expect(share.y + share.height).toBeGreaterThan(title.y);
+    expect(share.x).toBeGreaterThan(title.x + title.width / 2);
+  },
+);

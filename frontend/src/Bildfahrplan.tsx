@@ -90,7 +90,7 @@ export function Bildfahrplan({
   return (
     <section aria-labelledby={id} className="card flex min-w-0 flex-col gap-3">
       <div>
-        <h2 id={id} className="text-base font-[620]">
+        <h2 id={id} className="text-base font-semibold">
           {t("line.bf")}
         </h2>
         <p className="mt-1 max-w-[80ch] text-xs text-text-3">{t("line.bf.help")}</p>
@@ -201,7 +201,7 @@ function Chart({ line, tag, fahrten }: { line: Linie; tag: string; fahrten: Fahr
                 y={y(i)}
                 dy="0.35em"
                 textAnchor="middle"
-                className="fill-cancel text-[12px] font-bold"
+                className="fill-cancel text-[12px] font-semibold"
               >
                 ✕
               </text>
@@ -325,7 +325,7 @@ function Chart({ line, tag, fahrten }: { line: Linie; tag: string; fahrten: Fahr
                 const dep = first.halt.ab_plan ?? first.halt.an_plan;
                 return (
                   <tr key={k} className="border-t border-border">
-                    <td className="py-1.5 pr-3 font-[550] whitespace-nowrap">{zug}</td>
+                    <td className="py-1.5 pr-3 font-medium whitespace-nowrap">{zug}</td>
                     <td className="py-1.5 pr-3">{axis[first.i].name}</td>
                     <td className="py-1.5 pr-3">{axis[last.i].name}</td>
                     <td className="py-1.5 pr-3">{dep === null ? "–" : clock(dep)}</td>
@@ -352,7 +352,7 @@ function Legend() {
         {t("line.bf.legend.plan")}
       </span>
       <span className="flex items-center gap-1.5">
-        <span aria-hidden="true" className="font-bold text-cancel">
+        <span aria-hidden="true" className="font-semibold text-cancel">
           ✕
         </span>
         {t("line.bf.cancelled")}

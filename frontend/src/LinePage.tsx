@@ -187,7 +187,7 @@ export default function LinePage() {
     <Page>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <nav aria-label={t("station.crumb")} className="mb-1.5 text-[12.5px] text-text-3">
+          <nav aria-label={t("station.crumb")} className="mb-1.5 text-[13px] text-text-3">
             <Link
               to={{
                 pathname: RANKINGS,
@@ -498,7 +498,7 @@ function Route({
       className="card flex min-w-0 scroll-mt-4 flex-col gap-3"
     >
       <div>
-        <h2 id={id} className="text-base font-[620]">
+        <h2 id={id} className="text-base font-semibold">
           {t("line.route")}
         </h2>
         <p className="mt-1 max-w-[80ch] text-xs text-text-3">{t("line.route.help")}</p>
@@ -541,7 +541,7 @@ function Route({
         )}
       </div>
       {rows && cut && (
-        <p className="text-[13px] font-[550]">{t("line.sum", { v: minutesText(cut.sum) })}</p>
+        <p className="text-[13px] font-medium">{t("line.sum", { v: minutesText(cut.sum) })}</p>
       )}
       {other.length > 0 && (
         // The bottom margin keeps its 44 px tap area off the next summary's on a phone.
@@ -570,7 +570,7 @@ function Route({
                 className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border py-2 last:border-b-0"
               >
                 <i aria-hidden="true" className={`block size-3 rounded-sm ${tone(section)}`} />
-                <span className="font-[550]">{name}</span>
+                <span className="font-medium">{name}</span>
                 <span className="ml-auto text-xs text-text-2 tabular-nums">
                   {sectionText(section)}
                 </span>
@@ -654,7 +654,7 @@ function ZeitfresserMap({
       className="card flex min-w-0 flex-col gap-3 xl:sticky xl:top-6 xl:col-start-2 xl:row-start-1"
     >
       <div>
-        <h2 id={id} className="text-base font-[620]">
+        <h2 id={id} className="text-base font-semibold">
           {t("line.map.title")}
         </h2>
         <p className="mt-1 text-xs text-text-3">{t("line.map.help")}</p>

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { clearParams, useSetParams } from "./useSetParams";
 import { lageDays, useDatenstand, useStation } from "./api";
@@ -150,18 +150,18 @@ export function Filters({
                 />
               ) : (
                 <label className="hit">
-                  <select
+                  <Select
                     aria-label={t(edge === "von" ? "filter.periodFrom" : "filter.periodTo")}
                     value={now[edge]}
                     onChange={(e) => setParams(withPeriod(edge, e.target.value, now))}
-                    className={`cursor-pointer bg-transparent px-1 font-semibold ${f.von || f.bis ? "" : "text-text"}`}
+                    className={`cursor-pointer bg-transparent pr-5 pl-1 font-semibold ${f.von || f.bis ? "" : "text-text"}`}
                   >
                     {months.map((m) => (
                       <option key={m} value={m}>
                         {formatPeriod(m)}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
             </Fragment>
@@ -171,15 +171,15 @@ export function Filters({
       {!lage && !noCategory && (
         <label className={chip(!!f.g)}>
           {t("filter.chip", { label: t("filter.category") })}
-          <select
+          <Select
             value={f.g ?? ""}
             onChange={(e) => setParams(withParam("g", e.target.value))}
-            className={`cursor-pointer bg-transparent px-1 font-semibold ${f.g ? "" : "text-text"}`}
+            className={`cursor-pointer bg-transparent pr-5 pl-1 font-semibold ${f.g ? "" : "text-text"}`}
           >
             <option value="">{t("filter.all")}</option>
             <option value="regional">{t("filter.regional")}</option>
             <option value="fern">{t("filter.fern")}</option>
-          </select>
+          </Select>
         </label>
       )}
       {!noStation && (
@@ -333,10 +333,10 @@ export function StationField({
       id={id}
       scope={scope}
       onPick={onPick}
-      className={`hit flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 text-left hover:border-text-3 ${compact ? "h-11 md:h-[38px]" : "h-[52px]"}`}
+      className={`hit flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 text-left hover:border-text-3 ${compact ? "h-11 md:h-9" : "h-[52px]"}`}
     >
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className={compact ? "sr-only" : "text-xs font-[550] text-text-2"}>{label}</span>
+        <span className={compact ? "sr-only" : "text-xs font-medium text-text-2"}>{label}</span>
         <span className={`truncate font-semibold ${name ? "" : "text-text-3"}`}>
           {name ?? empty}
         </span>
@@ -345,13 +345,29 @@ export function StationField({
   );
   return compact ? (
     <div className="flex min-w-0 flex-col gap-1">
-      <span aria-hidden="true" className="text-xs font-[550] text-text-2">
+      <span aria-hidden="true" className="text-xs font-medium text-text-2">
         {label}
       </span>
       {field}
     </div>
   ) : (
     field
+  );
+}
+
+/**
+ * A native select with our chevron instead of the browser's arrow, which differs from system to
+ * system. The chevron takes no clicks, so they land on the select; `className` leaves room on the
+ * right for it.
+ */
+export function Select({ className, children, ...props }: ComponentProps<"select">) {
+  return (
+    <span className="hit inline-flex items-center">
+      <select {...props} className={`appearance-none ${className}`}>
+        {children}
+      </select>
+      <Icon name="chev" className="pointer-events-none absolute right-1 size-4" />
+    </span>
   );
 }
 
@@ -363,21 +379,21 @@ export function SlackField({ value, onChange }: { value: number; onChange: (v: n
   const id = useId();
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-xs font-[550] text-text-2">
+      <label htmlFor={id} className="text-xs font-medium text-text-2">
         {t("plan.slack")}
       </label>
-      <select
+      <Select
         id={id}
         value={value}
         onChange={(e) => onChange(+e.target.value)}
-        className="h-11 cursor-pointer rounded-lg border border-border bg-surface px-2 md:h-[38px]"
+        className="h-11 w-full cursor-pointer rounded-lg border border-border bg-surface pr-7 pl-2 md:h-9"
       >
         {SLACKS.map((n) => (
           <option key={n} value={n}>
             {t("plan.slackValue", { n })}
           </option>
         ))}
-      </select>
+      </Select>
     </div>
   );
 }
@@ -437,7 +453,7 @@ function Picker({
           if (to && to !== invoker.current && !e.currentTarget.contains(to))
             pop.current?.hidePopover();
         }}
-        className={`w-80 max-w-[calc(100vw-32px)] rounded-[10px] border border-border bg-surface p-1 text-text shadow-card ${ANCHORED}`}
+        className={`w-80 max-w-[calc(100vw-32px)] rounded-xl border border-border bg-surface p-1 text-text shadow-card ${ANCHORED}`}
       >
         <StationSearch
           variant="inline"

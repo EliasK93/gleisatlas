@@ -16,13 +16,14 @@
   --r3: #d8be5c;
   --r4: #ef8a47;
   --r5: #b2182b;
-  /* Text on a step colour (r1–r5, c3), each at least 4.5:1. */
+  /* Text on a step colour (r1–r5, c3) and on the cancellation fill, each at least 4.5:1. */
   --on-r1: #ffffff;
   --on-r2: #141820;
   --on-r3: #141820;
   --on-r4: #141820;
   --on-r5: #ffffff;
   --on-c3: #141820;
+  --on-cancel: #ffffff;
   /* Live-Lage overview: the wash outside Germany, the opacity of a hovered state's tint (read as a number) and the state lines. */
   --mask: #ffffff;
   --tint: 0.14;
@@ -50,7 +51,7 @@
   --accent: #8b88ff;
   --accent-soft: #25244a;
   --on-accent: #0f1216;
-  --r1: #5aa2e6;
+  --r1: #3d85d1;
   --r2: #8fc4e8;
   --r3: #e3cb6e;
   --r4: #f39a5c;
@@ -61,6 +62,7 @@
   --on-r4: #0f1216;
   --on-r5: #0f1216;
   --on-c3: #0f1216;
+  --on-cancel: #0f1216;
   --mask: #0f1216;
   --tint: 0.3;
   --state-line: #4f5866;
@@ -98,6 +100,7 @@
   --color-on-r4: var(--on-r4);
   --color-on-r5: var(--on-r5);
   --color-on-c3: var(--on-c3);
+  --color-on-cancel: var(--on-cancel);
   --color-cancel: var(--cancel);
   --color-c1: var(--c1);
   --color-c2: var(--c2);

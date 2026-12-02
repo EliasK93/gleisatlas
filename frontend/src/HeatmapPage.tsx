@@ -108,9 +108,9 @@ export default function HeatmapPage() {
   return (
     <Page>
       <MusterSwitch />
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="mb-1.5 text-[12.5px] text-text-3">{t("nav.discover")}</p>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="mb-1.5 text-[13px] text-text-3">{t("nav.discover")}</p>
           <PageTitle>{t("nav.heatmap")}</PageTitle>
           <p className="mt-1.5 max-w-[68ch] text-text-2">
             {t("hm.lead", { metric: t(`metric.${f.k}`) })}
@@ -160,7 +160,7 @@ function HeatmapView({
       <td
         key={`${d}-${h}`}
         data-tip={s.label}
-        className={`rounded-[3px] p-0 hover:outline-2 hover:-outline-offset-1 hover:outline-text ${
+        className={`rounded-sm p-0 hover:outline-2 hover:-outline-offset-1 hover:outline-text ${
           asTable ? "bg-surface-2 px-1 py-0.5 text-center text-text" : s.fill
         }`}
       >
@@ -170,8 +170,8 @@ function HeatmapView({
         ) : (
           <div
             aria-hidden="true"
-            className={`grid place-items-center text-[9px] leading-none text-on-accent ${
-              transposed ? "h-[18px]" : "aspect-square min-h-2.5"
+            className={`grid place-items-center text-[11px] leading-none text-on-cancel ${
+              transposed ? "h-5" : "aspect-square min-h-2.5"
             }`}
           >
             {s.fill === "bg-cancel" && s.text}
@@ -188,7 +188,7 @@ function HeatmapView({
   );
   const [rows, cols] = transposed ? [HOURS, DAYS] : [DAYS, HOURS];
   const [rowHead, colHead] = transposed ? [hourHead, dayHead] : [dayHead, hourHead];
-  const rowHeader = "text-left font-[550] text-text-2";
+  const rowHeader = "text-left font-medium text-text-2";
 
   const ok = slots.filter((s) => s.value !== undefined);
   const worst = ok.reduce((a, s) => (worse(metric, s.value!, a.value!) ? s : a), ok[0]);
@@ -196,14 +196,14 @@ function HeatmapView({
   const thin = slots.filter((s) => s.low).length;
   const insight = (key: "hm.worst" | "hm.best", s: (typeof slots)[number]) =>
     tx(key, {
-      slot: <b className="font-[650]">{s.slot}</b>,
-      value: tx(`metric.${metric}.cell`, { v: <b className="font-[650]">{s.text}</b> }),
+      slot: <b className="font-semibold">{s.slot}</b>,
+      value: tx(`metric.${metric}.cell`, { v: <b className="font-semibold">{s.text}</b> }),
     });
-  const insightBox = "rounded-[10px] bg-surface-2 px-3 py-2.5 text-[13.5px]";
+  const insightBox = "rounded-lg bg-surface-2 px-3 py-2.5 text-sm";
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
-      <div className="card min-w-0">
+    <div className="grid gap-4 lg:grid-cols-[2fr_1fr] lg:items-start">
+      <div data-testid="heatmap-grid" className="card min-w-0">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
           {/* Mobile: one row that scrolls, padded so the tap areas fit inside the scroll box. */}
           <MetricSwitch
@@ -286,19 +286,19 @@ function HeatmapView({
         <div className="mt-4 flex flex-wrap items-center gap-2.5 text-xs text-text-2">
           {legend(metric).map((l, i) => (
             <span key={l} className="inline-flex items-center gap-1">
-              <i className={`inline-block size-3 rounded-[3px] ${FILL[DEFS[metric].scale][i]}`} />
+              <i className={`inline-block size-3 rounded-sm ${FILL[DEFS[metric].scale][i]}`} />
               {l}
             </span>
           ))}
           <span className="inline-flex items-center gap-1">
-            <i className="hatch inline-block size-3 rounded-[3px]" />
+            <i className="hatch inline-block size-3 rounded-sm" />
             {t("hm.lowLegend")}
           </span>
           {metric !== "ausfall" && (
             <span className="inline-flex items-center gap-1">
               <i
                 aria-hidden="true"
-                className="inline-grid size-3 place-items-center rounded-[3px] bg-cancel text-[8px] text-on-accent not-italic"
+                className="inline-flex size-3 items-center justify-center rounded-sm bg-cancel text-[11px] leading-none text-on-cancel not-italic"
               >
                 ✕
               </i>
@@ -310,10 +310,9 @@ function HeatmapView({
       </div>
 
       <section aria-labelledby="hm-glance" className="card min-w-0">
-        <h2 id="hm-glance" className="mb-1 text-base font-[620]">
+        <h2 id="hm-glance" className="mb-3 text-base font-semibold">
           {t("hm.glance")}
         </h2>
-        <p className="mb-3 text-[13px] text-text-2">{t("hm.glanceSub")}</p>
         <ul className="flex flex-col gap-2">
           {worst && <li className={insightBox}>{insight("hm.worst", worst)}</li>}
           {best && best !== worst && <li className={insightBox}>{insight("hm.best", best)}</li>}
@@ -333,10 +332,7 @@ function Skeleton() {
       <Pulse className="card">
         <div className="grid animate-pulse grid-cols-7 gap-0.5 md:grid-cols-24">
           {Array.from({ length: 168 }, (_, i) => (
-            <div
-              key={i}
-              className="h-[18px] rounded-[3px] bg-surface-2 md:aspect-square md:h-auto"
-            />
+            <div key={i} className="h-5 rounded-sm bg-surface-2 md:aspect-square md:h-auto" />
           ))}
         </div>
       </Pulse>

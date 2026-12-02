@@ -170,7 +170,7 @@ export default function RankingsPage() {
 
   let body;
   if (q.isError) body = <ErrorBanner onRetry={() => q.refetch()} />;
-  else if (!q.data) body = <Skeleton />;
+  else if (!q.data) body = <Skeleton typ={rank.typ} />;
   else if (q.data.anzahl === 0)
     body = (
       <EmptyCard
@@ -232,23 +232,22 @@ export default function RankingsPage() {
   return (
     <Page>
       <MusterSwitch />
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="mb-1.5 text-[12.5px] text-text-3">{t("nav.discover")}</p>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="mb-1.5 text-[13px] text-text-3">{t("nav.discover")}</p>
           <PageTitle>{t("nav.rankings")}</PageTitle>
           <p className="mt-1.5 max-w-[68ch] text-text-2">{t("rk.lead")}</p>
         </div>
-        {/* A row gap of 12 px keeps the 44 px tap areas of a wrapped switch apart. */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
-          <Segmented
-            label={t("rk.typeLabel")}
-            options={TYPES}
-            value={rank.typ}
-            onChange={(typ) => setParams(withRank({ typ }))}
-            className="-my-2 py-2 md:m-0 md:p-0"
-          />
-          <ShareButton />
-        </div>
+        <ShareButton />
+      </div>
+      <div className="mb-4">
+        <Segmented
+          label={t("rk.typeLabel")}
+          options={TYPES}
+          value={rank.typ}
+          onChange={(typ) => setParams(withRank({ typ }))}
+          className="-mx-4 -my-2 px-4 py-2 md:m-0 md:p-0"
+        />
       </div>
       <Filters noStation />
       <div className="card mb-4 flex flex-col gap-3">
@@ -365,7 +364,8 @@ function Columns({ columns, paging }: { columns: Column[]; paging: Paging }) {
               aria-labelledby={`rk-${key}`}
               className="card min-w-0"
             >
-              <h2 id={`rk-${key}`} className="mb-2 text-base font-[620]">
+              {/* Below 768 px the tab above carries the name, so the title is only spoken. */}
+              <h2 id={`rk-${key}`} className="mb-2 text-base font-semibold max-md:sr-only">
                 {t(title)}
               </h2>
               {list}
@@ -441,7 +441,7 @@ function Lists({
       <>
         {/* The names of the two figure columns: the selected metric, and the grey cancellations. */}
         <div className={`${GRID} px-1 pb-1 text-xs`}>
-          <b className="col-span-3 col-start-2 text-right font-[650]">{t(`metric.${metric}`)}</b>
+          <b className="col-span-3 col-start-2 text-right font-semibold">{t(`metric.${metric}`)}</b>
           <span aria-hidden="true" className="text-right text-cancel">
             {t("metric.ausfall")}
           </span>
@@ -497,16 +497,21 @@ function Row({
     <>
       <span className="text-xs text-text-3 tabular-nums">{rank}</span>
       <span className="min-w-0">
-        <span className="flex flex-wrap items-center gap-x-1.5">
-          {entry.typ && <Badge>{entry.typ}</Badge>}
-          <span className="font-[550]">{entry.name}</span>
+        <span className="flex items-start gap-1.5">
+          {entry.typ && (
+            // A slot as wide as the widest badge, so every name starts at the same x.
+            <span className="mt-0.5 w-9 shrink-0">
+              <Badge>{entry.typ}</Badge>
+            </span>
+          )}
+          <span className="min-w-0 font-medium">{entry.name}</span>
         </span>
         <span className="block text-xs text-text-3 tabular-nums">
           {t("station.n", { n: int(entry.n) })}
         </span>
       </span>
       <MiniBar metric={metric} shown={shown} most={most} />
-      <b className={`text-right font-[650] tabular-nums ${shown.low ? "text-text-3" : ""}`}>
+      <b className={`text-right font-semibold tabular-nums ${shown.low ? "text-text-3" : ""}`}>
         {shown.text}
       </b>
       <Cancelled stats={entry} className="text-right text-xs" />
@@ -579,7 +584,7 @@ function SectionRow({
     <li tabIndex={-1} className={`${FIGURE_ROW} border-b border-border last:border-b-0`}>
       <span className="text-xs text-text-3 tabular-nums">{rank}</span>
       <span className="min-w-0">
-        <span className="font-[550]">
+        <span className="font-medium">
           {s.von_name} → {s.nach_name}
         </span>
         <span className="block text-xs text-text-3 tabular-nums">
@@ -603,7 +608,7 @@ function SectionRow({
                     : { richtung: l.richtung === 2 ? "2" : undefined, abschnitt: pair },
                 ),
               }}
-              className="flex min-h-11 items-center text-accent hover:underline md:min-h-0"
+              className="flex min-h-11 items-center text-text-2 underline decoration-text-3 underline-offset-2 hover:text-text hover:decoration-text md:min-h-0"
             >
               {l.label}
             </Link>
@@ -613,10 +618,10 @@ function SectionRow({
           )}
         </span>
       </span>
-      <b className="inline-flex items-start gap-1.5 font-[650] tabular-nums">
+      <b className="inline-flex items-start gap-1.5 font-semibold tabular-nums">
         <i
           aria-hidden="true"
-          className={`mt-[5px] inline-block size-2.5 shrink-0 rounded-full ${FILL.r[stepOf(s.minuten) - 1]}`}
+          className={`mt-1 inline-block size-2.5 shrink-0 rounded-full ${FILL.r[stepOf(s.minuten) - 1]}`}
         />
         {minutesText(s.minuten)}
       </b>
@@ -687,29 +692,47 @@ function RecordRow({
       >
         <span className="text-xs text-text-3 tabular-nums">{rank}</span>
         <span className="min-w-0">
-          <span className="font-[550]">{entry.name}</span>
+          <span className="font-medium">{entry.name}</span>
           <span className="block text-xs text-text-3 tabular-nums">
             {art === "halte"
               ? t("station.n", { n: int(entry.n) })
               : t("rk.records.perDay", { v: perDay(entry.wert * SERVICE_HOURS) })}
           </span>
         </span>
-        <b className="text-right font-[650] tabular-nums">{recordText(art, entry.wert)}</b>
+        <b className="text-right font-semibold tabular-nums">{recordText(art, entry.wert)}</b>
       </Link>
     </li>
   );
 }
 
-function Skeleton() {
+const TITLES = {
+  bahnhoefe: ["rk.worst", "rk.best"],
+  linien: ["rk.worst", "rk.best"],
+  abschnitte: ["rk.sections.worst", "rk.sections.best"],
+  rekorde: ["rk.records.most", "rk.records.fewest"],
+} as const satisfies Record<Rank["typ"], readonly MessageKey[]>;
+
+/** The two cards with their titles, and rows as high as the real ones (44 px, 8 px padding, 1 px rule). */
+function Skeleton({ typ }: { typ: Rank["typ"] }) {
   return (
     <div className="flex flex-col gap-4">
       <SlowHint />
-      <Pulse className="grid animate-pulse gap-4 xl:grid-cols-2">
-        {[0, 1].map((c) => (
-          <div key={c} className="card flex flex-col gap-2">
-            {Array.from({ length: 10 }, (_, i) => (
-              <div key={i} className="h-9 rounded-md bg-surface-2" />
-            ))}
+      <Pulse className="grid gap-4 xl:grid-cols-2">
+        {/* On a phone the real page has a tab row and one card, titled only for screen readers. */}
+        <div
+          aria-hidden="true"
+          className="mb-1 h-11 animate-pulse rounded-lg bg-surface-2 md:hidden"
+        />
+        {TITLES[typ].map((title, i) => (
+          <div key={title} className={`card min-w-0 ${i ? "max-md:hidden" : ""}`}>
+            <h2 className="mb-2 text-base font-semibold max-md:sr-only">{t(title)}</h2>
+            <div className="animate-pulse">
+              {Array.from({ length: 10 }, (_, i) => (
+                <div key={i} data-testid="skeleton-row" className="h-[53px] py-2">
+                  <div className="size-full rounded-md bg-surface-2" />
+                </div>
+              ))}
+            </div>
           </div>
         ))}
       </Pulse>

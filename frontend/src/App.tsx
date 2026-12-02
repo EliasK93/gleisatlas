@@ -25,7 +25,7 @@ import {
   LicenceLink,
   PrivacyPage,
 } from "./LegalPages";
-import { formatPeriod, int } from "./metrics";
+import { formatDays, int } from "./metrics";
 import PlannerPage from "./PlannerPage";
 import { setLang, useTheme, type ThemePref } from "./prefs";
 import RankingsPage from "./RankingsPage";
@@ -96,7 +96,8 @@ function Shell() {
     <div
       className={`md:grid md:grid-cols-[248px_1fr] ${full ? "flex h-dvh flex-col overflow-hidden" : "min-h-screen"}`}
     >
-      <div className="md:sticky md:top-0 md:flex md:h-screen md:flex-col md:gap-1 md:overflow-y-auto md:border-r md:border-border md:bg-surface md:px-3 md:py-4">
+      {/* The sidebar itself does not clip, so the search's 360 px list can reach over the page; the part below the search scrolls. */}
+      <div className="md:sticky md:top-0 md:z-40 md:flex md:h-screen md:flex-col md:gap-1 md:border-r md:border-border md:bg-surface md:px-3 md:py-4">
         <header className="flex items-center gap-3 border-b border-border bg-surface px-4 py-2.5 md:block md:border-0 md:bg-transparent md:p-0">
           <h2>
             <Link to={{ pathname: "/", search }} className="hit flex md:px-2 md:pt-1 md:pb-3.5">
@@ -114,21 +115,23 @@ function Shell() {
         <div className="mb-1.5 hidden md:block">
           <GlobalSearch />
         </div>
-        <nav aria-label={t("nav.label")} className="hidden md:flex md:flex-1 md:flex-col md:gap-1">
-          <Group label="nav.discover" />
-          <SideLink icon="map" label="nav.map" to={{ pathname: MAP, search }} />
-          <SideLink icon="clock" label="nav.live" to={lageTo} />
-          <SideLink icon="grid" label="nav.heatmap" to={{ pathname: HEATMAP, search }} />
-          <SideLink icon="list" label="nav.rankings" to={{ pathname: RANKINGS, search }} />
-          <SideLink icon="trend" label="nav.timeline" to={{ pathname: ZEITVERLAUF, search }} />
-          <Group label="nav.plan" />
-          <PlanLink icon="route" label="nav.connection" to={PLANEN} />
-          <PlanLink icon="xfer" label="nav.transfer" to={UMSTIEG} />
-        </nav>
-        <ThemeSwitch className="hidden px-2.5 pt-2 md:block" />
-        <LangSwitch className="hidden px-2.5 pt-2 md:block" />
-        <DataNote className="hidden px-2.5 pt-2 text-xs text-text-3 md:block" />
-        <LegalLinks className="hidden px-2.5 pt-2 text-xs text-text-3 md:block" />
+        <div className="hidden md:flex md:min-h-0 md:flex-1 md:flex-col md:gap-1 md:overflow-y-auto">
+          <nav aria-label={t("nav.label")} className="flex flex-1 flex-col gap-1">
+            <Group label="nav.discover" />
+            <SideLink icon="map" label="nav.map" to={{ pathname: MAP, search }} />
+            <SideLink icon="clock" label="nav.live" to={lageTo} />
+            <SideLink icon="grid" label="nav.heatmap" to={{ pathname: HEATMAP, search }} />
+            <SideLink icon="list" label="nav.rankings" to={{ pathname: RANKINGS, search }} />
+            <SideLink icon="trend" label="nav.timeline" to={{ pathname: ZEITVERLAUF, search }} />
+            <Group label="nav.plan" />
+            <PlanLink icon="route" label="nav.connection" to={PLANEN} />
+            <PlanLink icon="xfer" label="nav.transfer" to={UMSTIEG} />
+          </nav>
+          <ThemeSwitch className="px-2.5 pt-2" />
+          <LangSwitch className="px-2.5 pt-2" />
+          <DataNote className="px-2.5 pt-2 text-xs text-text-3" />
+          <LegalLinks className="px-2.5 pt-2 text-xs text-text-3" />
+        </div>
       </div>
 
       <div className={`flex min-w-0 flex-col ${full ? "min-h-0 flex-1" : "pb-20 md:pb-0"}`}>
@@ -165,7 +168,7 @@ function Shell() {
 
 function Group({ label }: { label: MessageKey }) {
   return (
-    <div className="px-2.5 pt-3.5 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-text-3 uppercase">
+    <div className="px-2.5 pt-4 pb-2 text-[11px] font-semibold tracking-[0.06em] text-text-3 uppercase">
       {t(label)}
     </div>
   );
@@ -185,10 +188,13 @@ function SideLink({ icon, label, to }: { icon: IconName; label: MessageKey; to: 
   );
 }
 
-/** A planner page: a link once the server has the timetable (`plan_letzter_tag`), else "bald". */
+/**
+ * A planner page: a link once the server has the timetable (`plan_letzter_tag`), else "bald". While
+ * /datenstand has not answered it is a link, since "bald" would only be a claim the answer may undo.
+ */
 function PlanLink({ icon, label, to }: { icon: IconName; label: MessageKey; to: string }) {
-  const { data } = useDatenstand();
-  return data?.plan_letzter_tag ? (
+  const { data, isPending } = useDatenstand();
+  return isPending || data?.plan_letzter_tag ? (
     <SideLink icon={icon} label={label} to={to} />
   ) : (
     <Soon icon={icon} label={label} />
@@ -211,10 +217,10 @@ function Tab({ icon, label, to }: { icon: IconName; label: MessageKey; to: To })
     <NavLink
       to={to}
       className={({ isActive }) =>
-        `flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[11px] font-[550] ${isActive ? "text-accent" : "text-text-3"}`
+        `flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium ${isActive ? "text-accent" : "text-text-3"}`
       }
     >
-      <Icon name={icon} className="size-[22px]" />
+      <Icon name={icon} className="size-6" />
       {t(label)}
     </NavLink>
   );
@@ -283,15 +289,18 @@ function LangSwitch({ className }: { className: string }) {
   );
 }
 
-function DataNote({ className }: { className: string }) {
+/** The newest complete day, the stations and (unless the page's footer has it) the DB note. */
+function DataNote({ className, notDb = true }: { className: string; notDb?: boolean }) {
   const { data } = useDatenstand();
-  const month = data?.monate.at(-1);
   return (
     <div className={className} data-testid="data-note">
-      {data && month && (
-        <p>{t("data.status", { month: formatPeriod(month), stations: int(data.bahnhoefe) })}</p>
+      {data && (
+        <>
+          <p>{t("data.until", { day: formatDays(data.letzter_tag) })}</p>
+          <p>{t("data.stations", { stations: int(data.bahnhoefe) })}</p>
+        </>
       )}
-      <p>{t("legal.notDb")}</p>
+      {notDb && <p>{t("legal.notDb")}</p>}
     </div>
   );
 }
@@ -301,12 +310,13 @@ function MorePage() {
     <Page>
       <PageTitle className="mb-3">{t("nav.more")}</PageTitle>
       <div className="card flex flex-col gap-0.5 p-2">
-        <PlanLink icon="xfer" label="nav.transfer" to={UMSTIEG} />
         <PlanLink icon="route" label="nav.connection" to={PLANEN} />
+        <PlanLink icon="xfer" label="nav.transfer" to={UMSTIEG} />
       </div>
       <ThemeSwitch className="card mt-4" />
       <LangSwitch className="card mt-4" />
-      <DataNote className="card mt-4 flex flex-col gap-1 text-xs text-text-3" />
+      {/* The footer below says "not a DB offer" on this page. */}
+      <DataNote className="card mt-4 flex flex-col gap-1 text-xs text-text-3" notDb={false} />
     </Page>
   );
 }

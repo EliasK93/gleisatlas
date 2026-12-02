@@ -7,10 +7,19 @@ import { Filters } from "./Filters";
 import { t, type MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
 import { stationLand } from "./laender";
-import { binLabel, dayName, DEFS, formatPeriod, int, share, type Metric } from "./metrics";
+import {
+  BIN_FROM,
+  binLabel,
+  dayName,
+  DEFS,
+  formatPeriod,
+  int,
+  NBSP,
+  share,
+  type Metric,
+} from "./metrics";
 import type { components } from "./schema";
 import {
-  Badge,
   EmptyCard,
   ErrorBanner,
   FILL,
@@ -74,8 +83,10 @@ export default function StationPage() {
   };
   // Days in the URL round outward: this page asks for whole months.
   const m = useMonthPeriod(f);
-  // The planner's actions are links once the server has the timetable.
-  const planned = !!useDatenstand().data?.plan_letzter_tag;
+  // The planner's actions are links once the server has the timetable; until /datenstand has
+  // answered they are links too, since "bald" would only be a claim the answer may undo.
+  const stand = useDatenstand();
+  const planned = stand.isPending || !!stand.data?.plan_letzter_tag;
   const q = useQuery({
     queryKey: ["statistik", eva, f.g, m.von, m.bis],
     queryFn: async () => {
@@ -135,9 +146,9 @@ export default function StationPage() {
 
   return (
     <Page>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-4 md:flex md:flex-wrap md:items-end md:justify-between md:gap-4">
         <div>
-          <nav aria-label={t("station.crumb")} className="mb-1.5 text-[12.5px] text-text-3">
+          <nav aria-label={t("station.crumb")} className="mb-1.5 text-[13px] text-text-3">
             <Link to={to(MAP)} className="hit inline-block hover:text-text">
               {t("nav.map")}
             </Link>
@@ -145,13 +156,17 @@ export default function StationPage() {
             {name}
           </nav>
           <PageTitle>{name}</PageTitle>
-          <p className="mt-1 text-xs text-text-3">
-            {[t("filter.eva", { eva }), stationLand(data?.station.land)]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
+          {/* Until the name is known the title is the identifier already. */}
+          {data && (
+            <p className="mt-1 text-xs text-text-3">
+              {[t("filter.eva", { eva }), stationLand(data.station.land)]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
         </div>
-        <div className="flex flex-wrap gap-2">
+        {/* A phone: one row that scrolls sideways, like the filter bars; its padding keeps the 44 px tap areas. */}
+        <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] max-md:-mx-4 max-md:mt-1 max-md:-mb-2 max-md:px-4 max-md:py-2 max-md:*:shrink-0 md:flex-wrap md:overflow-visible">
           <ShareButton />
           {planned ? (
             <>
@@ -181,7 +196,7 @@ export default function StationPage() {
 /** A page that is not built yet: dimmed, tagged "bald", not a link. */
 function SoonAction({ icon, label }: { icon: IconName; label: MessageKey }) {
   return (
-    <span className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-border px-3 font-medium text-text-2 opacity-55">
+    <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 font-medium text-text-2 opacity-55">
       <Icon name={icon} className="size-4" />
       {t(label)}
       <SoonTag />
@@ -207,13 +222,13 @@ function Skeleton() {
       <Pulse className="flex animate-pulse flex-col gap-4">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-[118px] rounded-xl bg-surface-2" />
+            <div key={i} className="h-44 rounded-xl bg-surface-2" />
           ))}
         </div>
-        <div className="h-[260px] rounded-xl bg-surface-2" />
+        <div className="h-74 rounded-xl bg-surface-2" />
         <div className="grid gap-4 lg:grid-cols-2">
-          <div className="h-[180px] rounded-xl bg-surface-2" />
-          <div className="h-[180px] rounded-xl bg-surface-2" />
+          <div className="h-56 rounded-xl bg-surface-2" />
+          <div className="h-56 rounded-xl bg-surface-2" />
         </div>
       </Pulse>
     </div>
@@ -254,7 +269,7 @@ function StationView({
         onMetric={onMetric}
         className="-mx-4 -my-2 px-4 py-2 md:m-0 md:p-0"
       />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
         <MiniHeatmap eva={data.station.eva} f={f} metric={metric} to={heatmapTo} />
         <Groups data={data} metric={metric} />
       </div>
@@ -278,7 +293,7 @@ function Distribution({ data, meta }: { data: Statistik; meta: string }) {
     <section aria-labelledby="st-dist" className="card">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <h2 id="st-dist" className="text-base font-[620]">
+          <h2 id="st-dist" className="text-base font-semibold">
             {t("station.dist.title")}
           </h2>
           <p className="text-[13px] text-text-2">{t("station.dist.sub")}</p>
@@ -291,16 +306,26 @@ function Distribution({ data, meta }: { data: Statistik; meta: string }) {
             <span className="sr-only">
               {t("station.dist.bin", { range: binLabel(i), share: share(v) })}
             </span>
-            <span aria-hidden="true" className="mb-[3px] text-[11.5px] font-semibold tabular-nums">
+            <span aria-hidden="true" className="mb-1 text-[11px] font-semibold tabular-nums">
               {share(v)}
             </span>
             <i
               aria-hidden="true"
-              className={`block w-full rounded-t-[5px] ${FILL.r[BIN_CLASS[i] - 1]}`}
+              className={`block w-full rounded-t-sm ${FILL.r[BIN_CLASS[i] - 1]}`}
               style={height(v)}
             />
-            <span aria-hidden="true" className="mt-[5px] text-[11px] whitespace-nowrap text-text-3">
-              {binLabel(i)}
+            {/* The edge between this bar and the one before it, which is how a histogram's axis
+                reads; the ranges stay in the text above for screen readers. */}
+            <span aria-hidden="true" className="relative mt-1 h-4 w-full text-[11px] text-text-3">
+              {i > 0 && (
+                <span
+                  data-testid="bin-edge"
+                  className="absolute left-0 -translate-x-1/2 whitespace-nowrap tabular-nums"
+                >
+                  {BIN_FROM[i]}
+                  {i === shares.length - 1 && `${NBSP}${t("unit.min")}`}
+                </span>
+              )}
             </span>
           </li>
         ))}
@@ -308,18 +333,19 @@ function Distribution({ data, meta }: { data: Statistik; meta: string }) {
           <span className="sr-only">{t("metric.ausfall.cell", { v: cancelledText })}</span>
           <span
             aria-hidden="true"
-            className="mb-[3px] text-[11.5px] font-semibold text-cancel tabular-nums"
+            className="mb-1 text-[11px] font-semibold text-cancel tabular-nums"
           >
             {cancelledText}
           </span>
           <i
             aria-hidden="true"
-            className="hatch-cancel block w-full rounded-t-[5px] border-[1.5px] border-b-0 border-cancel"
+            className="hatch-cancel block w-full rounded-t-sm border-[1.5px] border-b-0 border-cancel"
             style={height(cancelled)}
           />
           <span
             aria-hidden="true"
-            className="mt-[5px] text-[10.5px] font-semibold whitespace-nowrap text-cancel md:text-[11px]"
+            data-testid="bin-cancelled"
+            className="mt-1 text-[11px] font-semibold whitespace-nowrap text-cancel"
           >
             ✕ {t("station.dist.cancelled")}
           </span>
@@ -364,7 +390,7 @@ function MiniHeatmap({
   return (
     <section aria-labelledby="st-hm" className="card min-w-0">
       <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h2 id="st-hm" className="text-base font-[620]">
+        <h2 id="st-hm" className="text-base font-semibold">
           {t("nav.heatmap")}
         </h2>
         <Link to={to} className="hit inline-block text-[13px] text-text-2 hover:text-text">
@@ -385,11 +411,11 @@ function HeatGrid({ data, metric }: { data: Heatmap; metric: Metric }) {
     <div
       role="img"
       aria-label={t("hm.caption", { metric: t(`metric.${metric}`) })}
-      className="grid grid-cols-[auto_repeat(24,minmax(0,1fr))] gap-0.5 text-[10px] text-text-3"
+      className="grid grid-cols-[auto_repeat(24,minmax(0,1fr))] gap-0.5 text-[11px] text-text-3"
     >
       {DAYS.map((d) => (
         <Fragment key={d}>
-          <span className="pr-1.5 leading-[14px] font-[550]">{dayName(d, true)}</span>
+          <span className="pr-1.5 leading-[14px] font-medium">{dayName(d, true)}</span>
           {HOURS.map((h) => (
             <i
               key={h}
@@ -415,15 +441,20 @@ function Groups({ data, metric }: { data: Statistik; metric: Metric }) {
   return (
     <section aria-labelledby="st-groups" className="card min-w-0">
       <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h2 id="st-groups" className="text-base font-[620]">
+        <h2 id="st-groups" className="text-base font-semibold">
           {t("station.groups")}
         </h2>
         <span className="text-xs text-text-3">{t(`metric.${metric}`)}</span>
       </div>
       <ul className="flex flex-col gap-3">
         {rows.map(({ g, shown }) => (
-          <li key={g.gruppe} className="grid grid-cols-[96px_1fr_auto] items-center gap-3">
-            <Badge>{t(g.gruppe === "fern" ? "filter.fern" : "filter.regional")}</Badge>
+          <li
+            key={g.gruppe}
+            className="grid grid-cols-[minmax(0,112px)_1fr_88px] items-center gap-3"
+          >
+            <span className="text-[13px] text-text-2">
+              {t(g.gruppe === "fern" ? "filter.fern" : "filter.regional")}
+            </span>
             <MiniBar metric={metric} shown={shown} most={most} />
             <span className="text-right">
               <b className="block font-semibold tabular-nums">{shown.text}</b>
@@ -441,16 +472,20 @@ const LINES_FIRST = 10;
 type Linie = components["schemas"]["StationLinie"];
 
 /**
- * The lines with a value in reverse order, then the ones whose stops were all cancelled, then the
- * ones with too little data, each as they were.
+ * The lines in four tiers, each in the order the API gave: a solid value, a "~" value (fewer than
+ * APPROX_N counted stops, noise at the head of a ranking), only cancelled stops, too little data.
+ * `reverse` turns the two tiers with a value around, for best first.
  */
-const bestFirst = (lines: Linie[]) => {
+const tiered = (lines: Linie[], reverse: boolean) => {
   const rank = (l: Linie) => {
     const s = show("puenktlich", l, "");
-    return s.low ? 2 : s.value === undefined ? 1 : 0;
+    return s.low ? 3 : s.value === undefined ? 2 : s.approx ? 1 : 0;
   };
-  const part = (r: number) => lines.filter((l) => rank(l) === r);
-  return [...part(0).reverse(), ...part(1), ...part(2)];
+  const part = (r: number) => {
+    const rows = lines.filter((l) => rank(l) === r);
+    return reverse && r < 2 ? rows.reverse() : rows;
+  };
+  return [0, 1, 2, 3].flatMap(part);
 };
 
 const ORDERS = [
@@ -459,8 +494,9 @@ const ORDERS = [
 ] as const;
 
 /**
- * The lines at this station, worst first as the API orders them (lines with too little data
- * last) or best first: the first ten, then all.
+ * The lines at this station, worst first as the API orders them or best first, in both cases the
+ * solid values before the approximate ones and those with too little data last: the first ten,
+ * then all.
  */
 function Lines({ eva, f }: { eva: string; f: FilterKeys }) {
   const id = useId();
@@ -477,8 +513,8 @@ function Lines({ eva, f }: { eva: string; f: FilterKeys }) {
   // A link with #linien lands here once the rows have made the card its full height.
   useHashScroll(!!q.data || q.isError);
   // The API lists the lines with a value worst first, then the all-cancelled ones, then the ones
-  // with too little data; best first reverses only the first group.
-  const lines = q.data && (order === "worst" ? q.data : bestFirst(q.data));
+  // with too little data; the tiers move the "~" rows behind the solid ones.
+  const lines = q.data && tiered(q.data, order === "best");
   let body;
   if (q.isError) body = <ErrorBanner onRetry={() => q.refetch()} />;
   else if (!lines) body = <Pulse className="h-[180px] animate-pulse rounded-lg bg-surface-2" />;
@@ -518,7 +554,7 @@ function Lines({ eva, f }: { eva: string; f: FilterKeys }) {
   return (
     <section id="linien" aria-labelledby={id} className="card scroll-mt-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <h2 id={id} className="text-base font-[620]">
+        <h2 id={id} className="text-base font-semibold">
           {t("station.lines")}
         </h2>
         <Segmented

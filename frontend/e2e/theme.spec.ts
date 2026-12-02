@@ -118,6 +118,39 @@ test("text colours reach 4.5:1 on every surface in both themes", async ({ page }
     expect(ratio, pair).toBeGreaterThanOrEqual(4.5);
 });
 
+test("the text on a step or cancellation fill reaches 4.5:1 and the two best classes stay apart", async ({
+  page,
+}) => {
+  await page.goto("/muster/heatmap");
+  const result = await page.evaluate(() => {
+    const lum = (hex: string) => {
+      const c = [1, 3, 5]
+        .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    };
+    const ratio = (a: string, b: string) => {
+      const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+    const on: Record<string, number> = {};
+    const apart: Record<string, number> = {};
+    for (const theme of ["light", "dark"]) {
+      document.documentElement.dataset.theme = theme;
+      const css = getComputedStyle(document.documentElement);
+      const token = (name: string) => css.getPropertyValue(`--${name}`).trim();
+      for (const fill of ["r1", "r2", "r3", "r4", "r5", "c3", "cancel"])
+        on[`${theme} on-${fill} on ${fill}`] = ratio(token(`on-${fill}`), token(fill));
+      apart[theme] = ratio(token("r1"), token("r2"));
+    }
+    return { on, apart };
+  });
+  expect(Object.keys(result.on)).toHaveLength(14);
+  for (const [pair, r] of Object.entries(result.on)) expect(r, pair).toBeGreaterThanOrEqual(4.5);
+  for (const [theme, r] of Object.entries(result.apart))
+    expect(r, `${theme} r1 vs r2`).toBeGreaterThanOrEqual(1.8);
+});
+
 test.describe("native select lists", () => {
   test.use({ colorScheme: "dark" });
 

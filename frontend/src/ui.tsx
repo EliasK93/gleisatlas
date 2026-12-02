@@ -95,6 +95,8 @@ export function MetricTiles({
   className?: string;
 }) {
   const tiles = METRICS.map((m) => ({ m, shown: show(m, stats, "") }));
+  // The period gets its own line, so it never breaks in the middle of a date.
+  const [count, ...period] = meta.split(" · ");
   return (
     <>
       {tiles.some((x) => x.shown.low) && (
@@ -119,7 +121,7 @@ export function MetricTiles({
                 aria-hidden="true"
                 className={`absolute inset-y-0 left-0 w-1 ${cancel && !shown.low ? "bg-cancel" : shown.fill}`}
               />
-              <div className="flex items-center gap-1.5 text-[12.5px] font-[550] text-text-2">
+              <div className="flex items-center gap-1.5 text-[13px] font-medium text-text-2">
                 {cancel && (
                   <span aria-hidden="true" className="font-semibold text-cancel">
                     ✕
@@ -134,18 +136,33 @@ export function MetricTiles({
                 </span>
               </div>
               <div
-                className={`text-[32px] leading-[1.1] font-[650] tracking-[-0.02em] tabular-nums ${
+                className={`text-[32px] leading-[1.1] font-semibold tabular-nums ${
                   shown.low ? "text-text-3" : cancel ? "text-cancel" : ""
                 }`}
               >
                 {shown.text}
               </div>
               <p className="text-[13px] text-text-2">{sentence(m, shown, noCancel)}</p>
-              <p className="mt-auto pt-1.5 text-xs text-text-3">{meta}</p>
+              <div className="mt-auto pt-1.5 text-xs text-text-3">
+                <p>{count}</p>
+                {period.length > 0 && <p>{wrapAtDash(period.join(" · "))}</p>}
+              </div>
             </li>
           );
         })}
       </ul>
+    </>
+  );
+}
+
+/** A period that wraps only at its dash, so no month breaks in the middle ("Sept. 2025 –" / "Sept. 2026"). */
+function wrapAtDash(text: string) {
+  const [from, ...to] = text.split(" – ");
+  if (to.length === 0) return <span className="whitespace-nowrap">{text}</span>;
+  return (
+    <>
+      <span className="whitespace-nowrap">{from} –</span>{" "}
+      <span className="whitespace-nowrap">{to.join(" – ")}</span>
     </>
   );
 }
@@ -189,9 +206,7 @@ export const PageTitle = ({
 }) => (
   <>
     <DocTitle page={children} />
-    <h1
-      className={`${className} text-[21px] leading-tight font-[650] tracking-[-0.015em] md:text-[26px]`}
-    >
+    <h1 className={`${className} text-xl leading-tight font-semibold md:text-[28px]`}>
       {children}
     </h1>
   </>
@@ -222,7 +237,7 @@ export const Pulse = ({ className, children }: { className: string; children?: R
   </div>
 );
 
-const SEG = "rounded-[7px] px-[11px] py-[5px] text-[13px] font-medium whitespace-nowrap";
+const SEG = "rounded-md px-3 py-1 text-[13px] font-medium whitespace-nowrap";
 const segState = (on: boolean) => (on ? "bg-surface text-text shadow-sm" : "text-text-2");
 
 /**
@@ -253,7 +268,7 @@ export function Segmented<T extends string | number>({
         role={tabs ? "tablist" : "group"}
         aria-label={label}
         aria-describedby={describedBy}
-        className="inline-flex gap-0.5 rounded-[9px] bg-surface-2 p-[3px] md:flex-wrap"
+        className="inline-flex gap-0.5 rounded-[10px] bg-surface-2 p-1 md:flex-wrap"
       >
         {options.map((o) => (
           <button
@@ -352,7 +367,7 @@ export function MusterSwitch() {
   return (
     <nav
       aria-label={t("nav.patterns")}
-      className="mb-3 flex gap-0.5 rounded-[9px] bg-surface-2 p-[3px] md:hidden"
+      className="mb-3 flex gap-0.5 rounded-[10px] bg-surface-2 p-1 md:hidden"
     >
       {link(HEATMAP, "nav.heatmapShort")}
       {link(RANKINGS, "nav.rankings")}
@@ -400,7 +415,7 @@ export const TipBox = ({ tip, local }: { tip: Tip; local?: boolean }) =>
   tip && (
     <div
       role="tooltip"
-      className={`pointer-events-none ${local ? "absolute z-20" : "fixed z-50"} max-w-[260px] -translate-x-1/2 -translate-y-full rounded-[7px] bg-text px-[9px] py-1.5 text-[12.5px] text-bg shadow-card`}
+      className={`pointer-events-none ${local ? "absolute z-20" : "fixed z-50"} max-w-[260px] -translate-x-1/2 -translate-y-full rounded-md bg-text px-2 py-1.5 text-[13px] text-bg shadow-card`}
       style={{
         left: local ? tip.x : Math.min(Math.max(tip.x, 138), innerWidth - 138),
         top: tip.y - 12,
@@ -412,7 +427,7 @@ export const TipBox = ({ tip, local }: { tip: Tip; local?: boolean }) =>
 
 /** The small bordered label of a train category or line type. */
 export const Badge = ({ children }: { children: ReactNode }) => (
-  <span className="w-fit rounded-sm border-[1.5px] border-text-2 px-1 text-[11px] leading-4 font-[650] text-text-2">
+  <span className="w-fit rounded-sm border border-text-3 px-1 text-[11px] leading-4 font-medium text-text-2">
     {children}
   </span>
 );
@@ -509,7 +524,7 @@ export function StatRow({
           <b className="font-semibold">{name}</b>
         </span>
         <b
-          className={`text-right font-[650] tabular-nums md:order-3 ${shown.low ? "text-text-3" : ""}`}
+          className={`text-right font-semibold tabular-nums md:order-3 ${shown.low ? "text-text-3" : ""}`}
         >
           {shown.text}
         </b>
@@ -528,9 +543,7 @@ export function StatRow({
 
 /** The "bald" tag of a page that is not built yet. */
 export const SoonTag = ({ className = "" }: { className?: string }) => (
-  <span
-    className={`rounded-full border border-border px-1.5 text-[10.5px] text-text-3 ${className}`}
-  >
+  <span className={`rounded-full border border-border px-1.5 text-[11px] text-text-3 ${className}`}>
     {t("nav.soon")}
   </span>
 );
@@ -544,7 +557,7 @@ export function ErrorBanner({ onRetry }: { onRetry: () => void }) {
       role="alert"
       className="flex items-start gap-3 rounded-xl border border-r5/40 bg-r5/8 px-4 py-3.5"
     >
-      <Icon name="alert" className="mt-0.5 size-[18px] text-r5" />
+      <Icon name="alert" className="mt-0.5 size-5 text-r5" />
       <div className="flex-1">
         <b className="font-semibold">{t("state.error")}</b>
         <p className="text-[13px] text-text-2">{t("state.errorHint")}</p>
@@ -577,7 +590,7 @@ export function EmptyCard({
       <div className="mx-auto mb-3.5 grid size-[52px] place-items-center rounded-full bg-surface-2 text-text-2">
         <Icon name="empty" />
       </div>
-      <H className="text-[17px] font-[620]">{title}</H>
+      <H className="text-xl font-semibold">{title}</H>
       {hint && <p className="mt-1.5 text-text-2">{hint}</p>}
       {children}
       {onReset && (
@@ -595,7 +608,7 @@ export function ShareButton() {
     <>
       <button
         type="button"
-        className="btn"
+        className="btn max-md:size-11 max-md:justify-center max-md:px-0"
         onClick={() =>
           navigator.clipboard.writeText(location.href).then(
             () => {
@@ -608,11 +621,11 @@ export function ShareButton() {
         }
       >
         <Icon name="share" className="size-4" />
-        {t("share.button")}
+        <span className="max-md:sr-only">{t("share.button")}</span>
       </button>
       <div
         role="status"
-        className={`pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-text px-4 py-[9px] text-[13px] text-bg transition-opacity md:bottom-7 ${
+        className={`pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-text px-4 py-2 text-[13px] text-bg transition-opacity md:bottom-7 ${
           copied ? "opacity-100" : "opacity-0"
         }`}
       >

@@ -29,7 +29,8 @@ export const de = {
   "lang.de": "Deutsch",
   "lang.en": "English",
 
-  "data.status": "Datenstand: {month} · {stations} Bahnhöfe",
+  "data.until": "Daten bis {day}",
+  "data.stations": "{stations} Bahnhöfe",
   "data.dataset": "piebro/deutsche-bahn-data",
   "data.datasetUrl": "https://huggingface.co/datasets/piebro/deutsche-bahn-data",
   "data.licence": "CC BY 4.0",
@@ -82,7 +83,7 @@ export const de = {
   "format.monthShort": "{month} {yy}",
 
   "hm.lead":
-    "{metric} nach Wochentag und Uhrzeit der Ankunft. Felder mit zu wenigen Fahrten bleiben schraffiert.",
+    "{metric} nach Wochentag und Uhrzeit der Ankunft. Felder mit zu wenigen Halten bleiben schraffiert.",
   "hm.caption": "{metric} nach Wochentag und Uhrzeit",
   "hm.meta": "n = {n} Halte · {period}",
   "hm.slot": "{day} {from}–{to} Uhr",
@@ -95,15 +96,14 @@ export const de = {
   "hm.onlyCancelledLegend": "nur Ausfälle",
   "hm.asTable": "Als Tabelle anzeigen",
   "hm.glance": "Auf einen Blick",
-  "hm.glanceSub": "Automatisch aus den Daten formuliert",
   "hm.worst": "Am unzuverlässigsten: {slot} · {value}",
   "hm.best": "Am zuverlässigsten: {slot} · {value}",
-  "hm.thin": "{count} Felder haben zu wenige Fahrten für eine Aussage.",
+  "hm.thin": "{count} Felder haben zu wenige Halte für eine Aussage.",
   "hm.empty": "Für diese Filter gibt es keine Fahrten",
   "hm.emptyHint":
     "Eine andere Gattung, ein anderer Bahnhof oder eine andere Linie hilft vielleicht weiter.",
 
-  "rk.lead": "Nur Einträge mit genügend Fahrten, damit Zufall nicht gewinnt.",
+  "rk.lead": "Bahnhöfe, Linien und Abschnitte im Vergleich, dazu Rekorde.",
   "rk.typeLabel": "Art der Rangliste",
   "rk.typ.linien": "Linien",
   "rk.typ.bahnhoefe": "Bahnhöfe",
@@ -145,7 +145,7 @@ export const de = {
   "rk.emptyHint":
     "Eine kleinere Mindest-Stichprobe oder ein längerer Zeitraum bringt mehr Einträge.",
 
-  "zv.lead": "Monat für Monat. Ausfälle stehen bewusst in einem eigenen Diagramm.",
+  "zv.lead": "Monat für Monat. Ausfälle zählen getrennt von der Verspätung.",
   "zv.nationwide": "Deutschland gesamt",
   "zv.meta": "n = {n} Halte · alle Monate ({period})",
   "zv.chart.puenktlich": "Pünktlichkeit pro Monat",
@@ -155,10 +155,11 @@ export const de = {
     "Linie: typische Verspätung (Median) · Band: bis zu den schlechtesten 10 % (P90)",
   "zv.legend.bandP90":
     "Linie: schlechteste 10 % (P90) · Band: hinunter zur typischen Verspätung (Median)",
-  "zv.legend.dashed": "Gestrichelt oder heller: zu wenig Daten (n < 15) oder Lücke in den Daten",
+  "zv.legend.dashed":
+    "Gestrichelt oder schraffiert: zu wenig Daten (n < 15) oder Lücke in den Daten",
   "zv.marker.timetable": "Fahrplanwechsel",
   "zv.marker.coverage": "Datenbasis erweitert",
-  "zv.legend.coverage": "Bis {until} nur rund 130 große Bahnhöfe, ab {from} alle.",
+  "zv.legend.coverage": "Bis {until} nur rund 130 große Bahnhöfe, ab {from} alle",
   "zv.noData": "keine Daten",
   "zv.gap": "{h} h ohne vollständige Daten",
   "zv.table": "Werte pro Monat",
@@ -174,7 +175,7 @@ export const de = {
   "zv.view.label": "Auflösung",
   "zv.view.day": "Tag",
   "zv.view.month": "Monat",
-  "zv.lead.day": "Tag für Tag, mit Trend. Ausfälle stehen bewusst in einem eigenen Diagramm.",
+  "zv.lead.day": "Tag für Tag, mit Trend. Ausfälle zählen getrennt von der Verspätung.",
   "zv.meta.day": "n = {n} Halte · alle Tage ({period})",
   "zv.chart.puenktlich.day": "Pünktlichkeit pro Tag",
   "zv.chart.delay.day": "Verspätung pro Tag",
@@ -210,6 +211,7 @@ export const de = {
   "map.allCategories": "Alle Gattungen",
   "map.meta": "{period} · {category} · Bahnhöfe auf der Karte: {x}",
   "map.metaMissing": " · ohne Koordinaten: {n}",
+  "lage.meta": "{period} · Bahnhöfe auf der Karte: {x}",
   "map.loading": "Lade Bahnhöfe …",
   "map.empty": "Keine Bahnhöfe für diese Filter",
   "map.close": "Schließen",

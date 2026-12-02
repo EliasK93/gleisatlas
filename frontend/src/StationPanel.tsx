@@ -51,7 +51,9 @@ export function StationPanel({
   const name = station?.name ?? lookup.data?.name ?? t("filter.eva", { eva });
   const tiles = station && METRICS.map((m) => ({ m, ...show(m, station, name) }));
   const [onTime, , bad] = tiles ?? [];
-  const planned = !!useDatenstand().data?.plan_letzter_tag;
+  // A link until /datenstand has answered, since "bald" would only be a claim the answer may undo.
+  const stand = useDatenstand();
+  const planned = stand.isPending || !!stand.data?.plan_letzter_tag;
 
   // shortcut: fixed-height bottom sheet without drag or snap levels (design.md 2.1); add when users ask
   return (
@@ -60,7 +62,7 @@ export function StationPanel({
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
       }}
-      className="absolute inset-x-0 bottom-0 z-20 max-h-[62%] overflow-auto rounded-t-[18px] border border-b-0 border-border bg-surface p-[18px] pt-[22px] shadow-card before:absolute before:top-2 before:left-1/2 before:h-1 before:w-10 before:-translate-x-1/2 before:rounded-sm before:bg-border md:inset-x-auto md:top-3 md:right-3 md:bottom-auto md:max-h-[calc(100%-24px)] md:w-[360px] md:rounded-xl md:border-b md:pt-[18px] md:before:hidden"
+      className="absolute inset-x-0 bottom-0 z-20 max-h-[62%] overflow-auto rounded-t-2xl border border-b-0 border-border bg-surface p-5 pt-6 shadow-card before:absolute before:top-2 before:left-1/2 before:h-1 before:w-10 before:-translate-x-1/2 before:rounded-sm before:bg-border md:inset-x-auto md:top-3 md:right-3 md:bottom-auto md:max-h-[calc(100%-24px)] md:w-[360px] md:rounded-xl md:border-b md:pt-5 md:before:hidden"
     >
       <button
         type="button"
@@ -70,9 +72,10 @@ export function StationPanel({
       >
         <Icon name="x" />
       </button>
-      <h2 className="pr-8 text-[19px] leading-tight font-[650]">{name}</h2>
+      <h2 className="pr-8 text-xl leading-tight font-semibold">{name}</h2>
       <p className="mt-0.5 text-xs text-text-3">
-        {t("map.sub", { eva: t("filter.eva", { eva }), category })}
+        {/* The day map has no Gattung, so there is none to name. */}
+        {day ? t("filter.eva", { eva }) : t("map.sub", { eva: t("filter.eva", { eva }), category })}
       </p>
 
       {station && day && station.n === 0 ? (
@@ -80,16 +83,18 @@ export function StationPanel({
       ) : station && tiles ? (
         <>
           {tiles.some((x) => x.low) && (
-            <p className="mt-3 flex items-center gap-1.5 text-xs font-[550] text-text-2">
+            <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-text-2">
               <span aria-hidden="true">◌</span>
               {t("map.lowNote", { n: int(station.n) })}
             </p>
           )}
           {onTime.value !== undefined && bad.value !== undefined && (
-            <p className="my-3 text-[15px]">
+            <p className="my-3 text-sm">
               {tx("map.sentence", {
-                share: <b className="font-[650]">{t("map.share", { x: tenths(onTime.value) })}</b>,
-                p90: <b className="font-[650]">{bad.text}</b>,
+                share: (
+                  <b className="font-semibold">{t("map.share", { x: tenths(onTime.value) })}</b>
+                ),
+                p90: <b className="font-semibold">{bad.text}</b>,
               })}
             </p>
           )}
@@ -99,26 +104,27 @@ export function StationPanel({
               const dev = day ? deviation(x.m, station) : null;
               let fill = x.fill;
               if (day) fill = dev ? FILL.r[dev.cls - 1] : x.low ? x.fill : "bg-c3";
+              const usual = dev && t("map.day.usual", { v: dev.normal });
+              const full = dev && `${usual} · ${t(`map.day.class.${dev.cls}`)}`;
               return (
                 <div
                   key={x.m}
-                  className="relative overflow-hidden rounded-[10px] bg-surface-2 py-2.5 pr-3 pl-4"
+                  className="relative overflow-hidden rounded-lg bg-surface-2 py-2.5 pr-3 pl-4"
                 >
                   <i aria-hidden="true" className={`absolute inset-y-0 left-0 w-[3px] ${fill}`} />
-                  <div className="text-[11.5px] text-text-2">
+                  <div className="flex items-center gap-1.5 text-xs text-text-2">
                     {x.m === "ausfall" && (
                       <span aria-hidden="true" className="font-semibold text-cancel">
-                        ✕{" "}
+                        ✕
                       </span>
                     )}
                     {t(`metric.${x.m}`)}
                   </div>
-                  <div className="text-[19px] font-[650] tabular-nums">{x.text}</div>
+                  <div className="text-xl font-semibold tabular-nums">{x.text}</div>
                   {day && (
-                    <div className="text-[11.5px] text-text-3">
-                      {dev
-                        ? `${t("map.day.usual", { v: dev.normal })} · ${t(`map.day.class.${dev.cls}`)}`
-                        : t("map.day.noCompare")}
+                    // The usual step says nothing more than the value does; the tooltip has the whole line.
+                    <div title={full ?? undefined} className="text-xs text-text-3">
+                      {dev ? (dev.cls === 3 ? usual : full) : t("map.day.noCompare")}
                     </div>
                   )}
                 </div>
@@ -140,12 +146,12 @@ export function StationPanel({
         {planned ? (
           <Link
             to={{ pathname: PLANEN, search: `start=${eva}` }}
-            className="inline-flex h-[34px] items-center gap-1.5 px-2 font-medium text-text-2 hover:text-text"
+            className="inline-flex h-9 items-center gap-1.5 px-2 font-medium text-text-2 hover:text-text"
           >
             {t("map.fromHere")}
           </Link>
         ) : (
-          <span className="inline-flex h-[34px] items-center gap-1.5 px-2 font-medium text-text-2 opacity-55">
+          <span className="inline-flex h-9 items-center gap-1.5 px-2 font-medium text-text-2 opacity-55">
             {t("map.fromHere")}
             <SoonTag />
           </span>
@@ -214,7 +220,7 @@ function PanelLines({ eva, f, search }: { eva: string; f: FilterKeys; search: st
   return (
     <section aria-labelledby={id} className="mt-3.5 border-t border-border pt-3">
       <div className="mb-1 flex items-baseline justify-between gap-3 px-1">
-        <h3 id={id} className="text-[13px] font-[620]">
+        <h3 id={id} className="text-[13px] font-semibold">
           {t("map.lines")}
         </h3>
         <span className="text-xs text-text-3">{t(`metric.${f.k}`)}</span>

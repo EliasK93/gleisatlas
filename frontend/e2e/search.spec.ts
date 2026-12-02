@@ -37,6 +37,25 @@ test("typing, arrow keys and Enter open the station and keep the filters", async
   expect(urls.some((u) => u.pathname === "/stationen")).toBe(false);
 });
 
+test("on desktop the results list is 360 px wide and not cut off by the sidebar", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "desktop layout");
+  await page.goto("/muster/heatmap");
+  await search(page).fill("hbf");
+  await expect(options(page)).toHaveCount(3);
+  expect((await results(page).locator("..").boundingBox())!.width).toBe(360);
+  // The list's right end is its own, not the sidebar's scroll box clipping it.
+  const reachable = await options(page)
+    .first()
+    .evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.right - 8, r.top + r.height / 2));
+    });
+  expect(reachable).toBe(true);
+});
+
 test("a place query shows the stations and no line group when the API sends no lines", async ({
   page,
 }) => {

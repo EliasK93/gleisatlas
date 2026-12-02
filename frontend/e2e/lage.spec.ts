@@ -49,8 +49,8 @@ const STATIONS = {
 
 /**
  * Where the start view puts a station: it fits Germany into the map, minus the padding set in
- * MapPage (on desktop the filter card's bottom edge plus 12 px on top; on a phone 140 px on top and
- * the bottom cards, whose top is the Germany card's, plus 12 px).
+ * MapPage (on desktop the filter card's bottom edge plus 12 px on top; on a phone the filter card's bottom
+ * edge plus 8 px on top and the bottom cards, whose top is the Germany card's, plus 8 px).
  */
 async function locate(
   page: Page,
@@ -67,8 +67,8 @@ async function locate(
   });
   const { top, bottom, left, right } = isMobile
     ? {
-        top: 140,
-        bottom: box.y + box.height - (await germany(page).boundingBox())!.y + 12,
+        top: card.y + card.height + 8 - box.y,
+        bottom: box.y + box.height - (await germany(page).boundingBox())!.y + 8,
         left: 8,
         right: 8,
       }
@@ -190,9 +190,11 @@ test(
     await expect(page.getByLabel("Gattung:")).toHaveCount(0);
     await expect(page.getByLabel("Zeitraum von")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Bahnhof/ })).toBeVisible();
-    // The kept Gattung does not show: the legend names all trains.
+    // The kept Gattung does not show, and the legend names no Gattung either.
     await openLegend(page);
-    await expect(legend(page)).toContainText("Alle Gattungen");
+    await expect(legend(page)).toContainText("Bahnhöfe auf der Karte");
+    await expect(legend(page)).not.toContainText("Gattungen");
+    await expect(legend(page)).not.toContainText("Fernverkehr");
     const asked = dayRequests(requests);
     expect(asked).toHaveLength(1);
     expect(asked[0].searchParams.has("gattung")).toBe(false);
@@ -565,6 +567,18 @@ test.describe("the states", () => {
       });
   });
 
+  test("a card sets its unit in normal figures, which keep their % and hyphen together", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "a phone's card shows the number alone");
+    await open(page);
+    await expect(state(page, "Nordrhein-Westfalen").getByTestId("step-unit")).toHaveCSS(
+      "font-variant-numeric",
+      "normal",
+    );
+  });
+
   test("a card has the colour of its step, 1 to 5, grey without a comparison and dashed without data", async ({
     page,
   }) => {
@@ -637,13 +651,15 @@ test.describe("the states", () => {
     { tag: "@phone" },
     async ({ page, isMobile }) => {
       await open(page);
-      const at = await locate(page, [7.6, 51.9], isMobile);
+      // In Bayern, east of its card: on a phone the map is small, and a state of the north-west
+      // has no pixel that stands clear of its 28 px card.
+      const at = await locate(page, [13.3, 49.0], isMobile);
       const tinted = blend(await token(page, "accent"), BASE, 0.14);
-      await state(page, "Nordrhein-Westfalen").focus();
+      await state(page, "Bayern").focus();
       await expect
         .poll(async () => distance(rgb(await colourAt(page, at, true)), tinted))
         .toBeLessThanOrEqual(3);
-      await state(page, "Nordrhein-Westfalen").blur();
+      await state(page, "Bayern").blur();
       await expect
         .poll(async () => distance(rgb(await colourAt(page, at, true)), rgb(BASE)))
         .toBeLessThanOrEqual(3);
@@ -659,13 +675,14 @@ test.describe("the states", () => {
       async ({ page, isMobile }) => {
         await open(page);
         await fontsReady(page);
-        const at = await locate(page, [7.6, 51.9], isMobile);
+        // In Bayern, east of its card, as in the light theme's test above.
+        const at = await locate(page, [13.3, 49.0], isMobile);
         const accent = rgb(await token(page, "accent"));
         // The rendered dark base map is about 7 % darker than its style's background, which scales
         // the tinted pixel too: the share of the accent is measured against the untinted pixel and
         // reads 0.3 times that, about 0.28. The light theme's 0.14 or a 0.2 are far outside.
         const base = rgb(await colourAt(page, at, true));
-        await state(page, "Nordrhein-Westfalen").focus();
+        await state(page, "Bayern").focus();
         await expect
           .poll(async () => {
             const now = rgb(await colourAt(page, at, true));
@@ -1173,6 +1190,45 @@ test.describe("desktop", () => {
   });
 });
 
+test(
+  "the collapsed attribution button stays clear of the cards on a phone",
+  { tag: "@phone" },
+  async ({ page, isMobile }) => {
+    test.skip(!isMobile, "mobile layout");
+    await open(page);
+    const attribution = page.locator(".maplibregl-ctrl-attrib");
+    await expect(attribution).not.toHaveClass(/maplibregl-compact-show/);
+    const apart = async (other: Locator) => {
+      const a = (await attribution.boundingBox())!;
+      const b = (await other.boundingBox())!;
+      return a.y >= b.y + b.height || a.y + a.height <= b.y || a.x >= b.x + b.width;
+    };
+    const toggle = page.getByRole("button", { name: "Legende" });
+    expect(await apart(germany(page))).toBe(true);
+    expect(await apart(toggle)).toBe(true);
+    await toggle.click();
+    await expect(page.getByText("Größe = Anzahl Halte")).toBeVisible();
+    expect(await apart(legend(page))).toBe(true);
+    expect(await apart(germany(page))).toBe(true);
+  },
+);
+
+test(
+  "the open legend leaves the zoom buttons clear on a phone",
+  { tag: "@phone" },
+  async ({ page, isMobile }) => {
+    test.skip(!isMobile, "mobile layout");
+    await open(page);
+    await page.getByRole("button", { name: "Legende" }).click();
+    await expect(page.getByText("Größe = Anzahl Halte")).toBeVisible();
+    const zoom = (await page
+      .locator(".maplibregl-ctrl-bottom-right .maplibregl-ctrl-group")
+      .boundingBox())!;
+    const box = (await legend(page).boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(zoom.x);
+  },
+);
+
 test.describe("the legend", () => {
   test(
     "shows five deviation steps, the grey key, the little-data keys and the reference days",
@@ -1194,9 +1250,11 @@ test.describe("the legend", () => {
         "Größe = Anzahl Halte",
         "Vergleichstage: 12 × Dienstag aus den 12 Wochen davor",
         "„Wie üblich“ heißt: innerhalb der gewohnten Schwankung der Station",
-        "Di., 15.09.2026 · Alle Gattungen · Bahnhöfe auf der Karte: 6 · ohne Koordinaten: 2",
+        "Di., 15.09.2026 · Bahnhöfe auf der Karte: 6 · ohne Koordinaten: 2",
       ])
         await expect(l).toContainText(text);
+      // Live-Lage has no Gattung, so the meta line names none.
+      await expect(l).not.toContainText("Gattungen");
       // The period map's keys are gone.
       await expect(l).not.toContainText("zuverlässig");
     },
@@ -1247,6 +1305,17 @@ test.describe("the Germany card", () => {
     await page.getByRole("button", { name: "Ausfälle", exact: true }).click();
     await expect(card).toContainText("5,9 % ausgefallen · üblich 4,2 %");
     await expect(steps(card).first()).toHaveText("+1,7 %-Pkt.");
+  });
+
+  test("sets the unit of the deviation in normal figures, which keep their % and hyphen together", async ({
+    page,
+  }) => {
+    await open(page);
+    const block = steps(germany(page)).first();
+    // Inter's tabular forms space out "%-Pkt.", so only the number takes them.
+    await expect(block.getByTestId("step-unit")).toHaveCSS("font-variant-numeric", "normal");
+    await expect(block.locator("span.tabular-nums")).toHaveText("−4");
+    await expect(block).toHaveText("−4 %-Pkt.");
   });
 
   test("has a Fern and a Regional line under the main line, each against its usual", async ({
@@ -1349,8 +1418,21 @@ test.describe("the station panel", () => {
     await expect(p).toContainText("50 %");
     await expect(p).toContainText("üblich 80 % · viel schlechter");
     await expect(p).toContainText("üblich 3 min · schlechter");
-    await expect(p).toContainText("üblich 12 min · wie üblich");
-    await expect(p).toContainText("üblich 3,0 % · wie üblich");
+    // The usual step says nothing more: "üblich 12 min" alone, its tooltip has the whole line.
+    await expect(p.getByText("üblich 12 min", { exact: true })).toBeVisible();
+    await expect(p.getByText("üblich 3,0 %", { exact: true })).toBeVisible();
+    await expect(p.getByText("wie üblich")).toHaveCount(0);
+    await expect(p.getByText("üblich 12 min", { exact: true })).toHaveAttribute(
+      "title",
+      /^üblich 12\smin · wie üblich$/,
+    );
+  });
+
+  test("names no Gattung: the line under the name is the identifier alone", async ({ page }) => {
+    await open(page, `tag=${DAY}&bhf=8000207`);
+    await expect(panel(page)).toContainText("EVA 8000207");
+    await expect(panel(page)).not.toContainText("Gattungen");
+    await expect(panel(page).getByText("EVA 8000207", { exact: true })).toBeVisible();
   });
 
   test("a station without a normal says so, and one with little data shows no comparison", async ({
@@ -1483,9 +1565,7 @@ test.describe("today", () => {
       await expect(germany(page)).toHaveCount(0);
       await openLegend(page);
       await expect(legend(page)).toContainText("Große Bahnhöfe live: Stand 14:37 · bis 14:00");
-      await expect(legend(page)).toContainText(
-        "Heute · Alle Gattungen · Bahnhöfe auf der Karte: 6",
-      );
+      await expect(legend(page)).toContainText("Heute · Bahnhöfe auf der Karte: 6");
       await expect(legend(page)).not.toContainText("Übrige");
       await expect(legend(page)).not.toContainText("Alle Bahnhöfe");
       await expect(legend(page)).toContainText("12 × Freitag");

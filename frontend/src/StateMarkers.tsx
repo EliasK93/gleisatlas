@@ -81,7 +81,11 @@ export function StateMarkers({
       >
         {/* On a phone the number alone, so 16 cards fit; the unit is in the name and the tooltip. */}
         {number}
-        {unit && <span className="max-md:hidden">{NBSP + unit}</span>}
+        {unit && (
+          <span data-testid="step-unit" className="normal-nums max-md:hidden">
+            {NBSP + unit}
+          </span>
+        )}
       </button>,
       el,
       code,

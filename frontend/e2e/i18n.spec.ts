@@ -58,7 +58,9 @@ test.describe("English browser", () => {
   test("short months carry an apostrophe, so they cannot read as a day", async ({ page }) => {
     await page.goto("/muster/zeitverlauf");
     await expect(
-      page.getByText("Until Oct '25 only about 130 large stations, from Nov '25 all of them."),
+      page.getByText("Until Oct '25 only about 130 large stations, from Nov '25 all of them", {
+        exact: true,
+      }),
     ).toBeVisible();
   });
 

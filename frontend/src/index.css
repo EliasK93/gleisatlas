@@ -47,6 +47,15 @@ select option {
     position: absolute;
     inset: -10px;
   }
+  /* The open attribution wraps to several lines on a phone: smaller text and line height take
+     fewer px from the map, and the credit stays whole. */
+  .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+    padding-left: 4px;
+  }
+  .maplibregl-ctrl .maplibregl-ctrl-attrib-inner {
+    font-size: 11px;
+    line-height: 14px;
+  }
 }
 
 /* MapLibre's attribution is white with black text; it takes the surface and text tokens instead.
@@ -100,11 +109,11 @@ select option {
 }
 
 @utility card {
-  @apply rounded-xl border border-border bg-surface p-[18px];
+  @apply rounded-xl border border-border bg-surface p-5;
 }
 
 @utility btn {
-  @apply hit inline-flex h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-3 font-medium whitespace-nowrap hover:bg-surface-2;
+  @apply hit inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-3 font-medium whitespace-nowrap hover:bg-surface-2;
 }
 
 /* Colours are set by the caller, so states never fight over the same property. */

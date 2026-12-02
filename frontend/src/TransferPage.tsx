@@ -79,10 +79,7 @@ export default function TransferPage() {
     body = (
       <div className="flex flex-col gap-3">
         <SlowHint />
-        <Pulse className="grid animate-pulse gap-4 md:grid-cols-2">
-          <div className="h-[120px] rounded-xl bg-surface-2" />
-          <div className="h-[180px] rounded-xl bg-surface-2" />
-        </Pulse>
+        <Pulse className="h-86 animate-pulse rounded-xl bg-surface-2 md:max-w-[560px]" />
       </div>
     );
   else if (q.data === "none")
@@ -104,57 +101,57 @@ export default function TransferPage() {
     body = <EmptyCard title={t("plan.unavailable")} hint={t("plan.unavailableHint")} />;
   else {
     const d = q.data;
-    const min = <b className="font-[650] tabular-nums">{sufficed(d.p90)}</b>;
+    const min = <b className="font-semibold tabular-nums">{sufficed(d.p90)}</b>;
     // The selection is the answer's own echo; the line's display name only once `/linie` has it.
     const lineName = (d.linie === f.linie ? line.data?.name : undefined) ?? d.linie?.split(":")[0];
     body = (
-      <div
+      <section
         data-testid="answer"
-        className={`grid gap-4 transition-opacity md:grid-cols-2 ${q.isPlaceholderData ? "opacity-60" : ""}`}
+        className={`card flex flex-col gap-2 transition-opacity md:max-w-[560px] ${q.isPlaceholderData ? "opacity-60" : ""}`}
       >
-        <div className="card flex flex-col gap-2">
-          <p className="text-[18px] leading-snug font-semibold">
-            {d.linie
-              ? tx("transfer.sentenceLine", { line: lineName, station: name, min })
-              : d.kategorie
-                ? tx(`transfer.sentence.${d.kategorie}`, { station: name, min })
-                : tx("transfer.sentence", { station: name, min })}
-          </p>
-          <p className="text-xs text-text-3">{t("transfer.meta", { n: int(d.n) })}</p>
-          <p className="mt-2 text-[13px] text-text-2">
-            {t("transfer.help", { slack: `${d.umstieg_min}${NBSP}${t("unit.min")}` })}
-          </p>
-        </div>
-        <div className="card">
-          <table className="w-full text-left">
-            <caption className="pb-2 text-left text-[15px] font-[620]">
-              {t("transfer.table")}
-            </caption>
-            <thead className="text-xs text-text-3">
-              <tr>
-                <th className="py-1.5 font-medium">{t("transfer.col.share")}</th>
-                <th className="py-1.5 text-right font-medium">{t("transfer.col.min")}</th>
+        <h2 className="text-xl leading-snug font-semibold">
+          {d.linie
+            ? tx("transfer.sentenceLine", { line: lineName, station: name, min })
+            : d.kategorie
+              ? tx(`transfer.sentence.${d.kategorie}`, { station: name, min })
+              : tx("transfer.sentence", { station: name, min })}
+        </h2>
+        <p className="text-xs text-text-3">{t("transfer.meta", { n: int(d.n) })}</p>
+        <table className="mt-2 w-full text-left md:max-w-[360px]">
+          <caption className="pb-2 text-left text-base font-semibold">
+            {t("transfer.table")}
+          </caption>
+          <thead className="text-xs text-text-3">
+            <tr>
+              <th className="px-2 py-1.5 font-medium">{t("transfer.col.share")}</th>
+              <th className="px-2 py-1.5 text-right font-medium">{t("transfer.col.min")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(
+              [
+                [80, d.p80],
+                [90, d.p90],
+                [95, d.p95],
+              ] as const
+            ).map(([pct, min]) => (
+              // The 90 % row is the one the sentence names.
+              <tr
+                key={pct}
+                className={`border-t border-border ${pct === 90 ? "bg-surface-2" : ""}`}
+              >
+                <td className="px-2 py-2">
+                  {tx("transfer.row", { share: <b className="font-semibold">{share(pct)}</b> })}
+                </td>
+                <td className="px-2 py-2 text-right font-semibold tabular-nums">{sufficed(min)}</td>
               </tr>
-            </thead>
-            <tbody>
-              {(
-                [
-                  [80, d.p80],
-                  [90, d.p90],
-                  [95, d.p95],
-                ] as const
-              ).map(([pct, min]) => (
-                <tr key={pct} className="border-t border-border">
-                  <td className="py-2">
-                    {tx("transfer.row", { share: <b className="font-semibold">{share(pct)}</b> })}
-                  </td>
-                  <td className="py-2 text-right font-semibold tabular-nums">{sufficed(min)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-[13px] text-text-2">
+          {t("transfer.help", { slack: `${d.umstieg_min}${NBSP}${t("unit.min")}` })}
+        </p>
+      </section>
     );
   }
 
@@ -162,7 +159,7 @@ export default function TransferPage() {
     <Page>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="mb-1.5 text-[12.5px] text-text-3">{t("nav.plan")}</div>
+          <div className="mb-1.5 text-[13px] text-text-3">{t("nav.plan")}</div>
           <PageTitle>{t("nav.transfer")}</PageTitle>
           <p className="mt-1 text-text-2">{t("transfer.lead")}</p>
         </div>
@@ -195,7 +192,7 @@ export default function TransferPage() {
               aria-label={t("filter.lineRemove")}
               title={t("filter.lineRemove")}
               onClick={() => set({ linie: undefined })}
-              className="hit grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-text-2 hover:bg-surface-2 hover:text-text md:size-[38px]"
+              className="hit grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-text-2 hover:bg-surface-2 hover:text-text md:size-9"
             >
               <Icon name="x" className="size-4" />
             </button>
@@ -203,7 +200,7 @@ export default function TransferPage() {
         </div>
         <SlackField value={f.puffer} onChange={(puffer) => set({ puffer })} />
         <div className="flex flex-col gap-1">
-          <span aria-hidden="true" className="text-xs font-[550] text-text-2">
+          <span aria-hidden="true" className="text-xs font-medium text-text-2">
             {t("plan.categories")}
           </span>
           <Segmented
@@ -215,7 +212,7 @@ export default function TransferPage() {
             ]}
             value={f.g ?? ""}
             onChange={(g) => set({ g: g || undefined })}
-            className="[&>div]:h-11 md:[&>div]:h-[38px]"
+            className="[&>div]:h-11 md:[&>div]:h-9"
           />
         </div>
       </div>

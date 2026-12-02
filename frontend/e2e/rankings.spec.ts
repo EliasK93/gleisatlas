@@ -76,6 +76,9 @@ test.describe("desktop", () => {
     await expect(top.locator("i")).toHaveCSS("background-color", R1);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rankings");
     await expect(page.getByRole("tablist")).toHaveCount(0);
+    // Without tabs the card titles are the names of the lists and show.
+    const title = (await worst.getByRole("heading", { name: WORST }).boundingBox())!;
+    expect(title.width).toBeGreaterThan(50);
   });
 
   test("the meta line names the threshold and the period", async ({ page }) => {
@@ -264,6 +267,38 @@ test.describe("desktop", () => {
     await expect(page.getByRole("heading", { level: 1 })).toContainText("RE57");
   });
 
+  test("on Linien the badge is always left of the name, so every name starts at the same x", async ({
+    page,
+  }) => {
+    // One long name that used to push its badge onto a line of its own.
+    const long = (typ: string, metrik: string, minN: number) => {
+      const data = rankingFixture(typ, metrik, minN);
+      const [first, ...rest] = data.schlechteste;
+      return {
+        ...data,
+        schlechteste: [
+          { ...first, name: `${first.name} Dortmund Hbf – Kassel-Wilhelmshöhe über Hamm` },
+          ...rest,
+        ],
+      };
+    };
+    await mockApi(page, undefined, undefined, undefined, long);
+    await page.goto("/muster/rankings?typ=linien");
+    const items = column(page, WORST).getByRole("listitem");
+    await expect(items).toHaveCount(10);
+    const entries = long("linien", "puenktlich", 500).schlechteste;
+    const lefts = new Set<number>();
+    for (const [i, e] of entries.entries()) {
+      const row = items.nth(i);
+      const badge = (await row.getByText(e.typ!, { exact: true }).boundingBox())!;
+      const name = (await row.getByText(e.name, { exact: true }).boundingBox())!;
+      expect(badge.x + badge.width, e.name).toBeLessThanOrEqual(name.x);
+      expect(name.y, e.name).toBeLessThan(badge.y + 20);
+      lefts.add(Math.round(name.x));
+    }
+    expect([...lefts]).toHaveLength(1);
+  });
+
   test("a line row passes every metric on to the line page unchanged", async ({ page }) => {
     await mockApi(page);
     await page.goto("/muster/rankings?typ=linien&k=p90");
@@ -424,6 +459,9 @@ test.describe("desktop", () => {
     await page.goto("/muster/rankings?von=2026-01&bis=2026-03&k=median&typ=abschnitte");
     const links = column(page, LOSE).getByRole("listitem").first().getByRole("link");
     await expect(links).toHaveCount(3);
+    // Quiet underlined text, not an accent colour on every row of the list.
+    await expect(links.first()).toHaveCSS("color", "rgb(74, 83, 99)");
+    await expect(links.first()).toHaveCSS("text-decoration-line", "underline");
     // Direction 1 is the default and not written.
     await expect(links.nth(0)).toHaveText("ICE 50 Hamburg Hbf – München Hbf");
     await expect(links.nth(0)).toHaveAttribute(
@@ -854,6 +892,41 @@ test.describe("desktop", () => {
 });
 
 test(
+  "on a phone the skeleton has the tab row's place and one card, not two stacked",
+  { tag: "@phone" },
+  async ({ page, isMobile }) => {
+    test.skip(!isMobile, "mobile layout");
+    await mockApi(page);
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(
+      (url) => url.pathname === "/rankings",
+      async (route) => {
+        await held;
+        await route.fallback();
+      },
+    );
+    await page.goto("/muster/rankings");
+    try {
+      const status = page.getByRole("status").filter({ hasText: "Daten werden geladen" });
+      await expect(status).toBeVisible();
+      // One card of ten rows (the other is hidden), and a 44 px bar above it where the tabs go.
+      await expect(page.getByTestId("skeleton-row").locator("visible=true")).toHaveCount(10);
+      const bar = (await status.locator("div[aria-hidden='true']").first().boundingBox())!;
+      const card = (await status.locator(".card").locator("visible=true").boundingBox())!;
+      expect(bar.height).toBe(44);
+      expect(bar.y + bar.height).toBeLessThanOrEqual(card.y);
+      // The titles are only for screen readers, as on the page itself.
+      const title = (await page.getByRole("heading", { name: WORST }).boundingBox())!;
+      expect(title.height).toBeLessThanOrEqual(1);
+    } finally {
+      release();
+    }
+    await expect(page.getByRole("tablist")).toBeVisible();
+  },
+);
+
+test(
   "the column header names the value bold and the grey cancellation column",
   { tag: "@phone" },
   async ({ page }) => {
@@ -967,6 +1040,18 @@ test.describe("mobile", { tag: "@phone" }, () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+  });
+
+  test("the card title is only spoken while the tab carries it", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/muster/rankings");
+    const worst = column(page, WORST);
+    await expect(worst.getByRole("listitem")).toHaveCount(10);
+    const title = (await worst.getByRole("heading", { name: WORST }).boundingBox())!;
+    expect(title.width).toBeLessThanOrEqual(1);
+    expect(title.height).toBeLessThanOrEqual(1);
+    // The tab is the visible name.
+    await expect(page.getByRole("tab", { name: WORST })).toBeVisible();
   });
 
   test("show more: the shown tab grows, the other keeps its ten, and the button has a 44 px hit area", async ({
@@ -1226,4 +1311,60 @@ test("after 5 seconds the skeleton says the server is starting, and counts the s
   await expect(hint).toContainText(/\([56] s\), das kann bis zu einer Minute dauern\./);
   await page.clock.fastForward(3000);
   await expect(hint).toContainText(/\((8|9|10) s\)/);
+});
+
+test(
+  "Teilen stands beside the title, not on a row of its own",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/muster/rankings");
+    await expect(column(page, WORST).getByRole("listitem").first()).toBeVisible();
+    const title = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+    const share = (await page.getByRole("button", { name: "Teilen" }).boundingBox())!;
+    expect(share.y).toBeLessThanOrEqual(title.y + 2);
+    expect(share.y + share.height).toBeGreaterThan(title.y);
+    expect(share.x).toBeGreaterThan(title.x + title.width / 2);
+  },
+);
+
+test("the skeleton shows the card titles and has rows as high as the real ones", async ({
+  page,
+}) => {
+  await mockApi(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(
+    (url) => url.pathname === "/rankings",
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.goto("/muster/rankings");
+  let placeholder: number | undefined;
+  try {
+    await expect(
+      page.getByRole("status").filter({ hasText: "Daten werden geladen" }),
+    ).toBeVisible();
+    // The titles are there from the start and do not pulse.
+    const title = page.getByRole("heading", { name: WORST });
+    await expect(title).toBeVisible();
+    await expect(page.getByRole("heading", { name: BEST })).toBeVisible();
+    expect(await title.evaluate((el) => !!el.closest(".animate-pulse"))).toBe(false);
+    const rows = page.getByTestId("skeleton-row");
+    await expect(rows).toHaveCount(20);
+    expect(await rows.first().evaluate((el) => !!el.closest(".animate-pulse"))).toBe(true);
+    placeholder = (await rows.first().boundingBox())!.height;
+  } finally {
+    release();
+  }
+  const real = column(page, WORST).getByRole("listitem");
+  await expect(real.first()).toBeVisible();
+  // The placeholder stands for a one-line row with its rule: the lowest real row that is not the
+  // last (which has no rule) is one whose name does not wrap.
+  const heights = await real.evaluateAll((els) =>
+    els.slice(0, -1).map((el) => el.getBoundingClientRect().height),
+  );
+  expect(placeholder!).toBeCloseTo(Math.min(...heights), 0);
 });

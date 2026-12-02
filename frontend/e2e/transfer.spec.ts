@@ -38,6 +38,27 @@ test.describe("desktop", () => {
     await expect(page.getByRole("button", { name: /^Bahnhof/ })).toContainText("Köln Hbf");
   });
 
+  test("the answer is one card: the sentence as its title, the table, then the explanation, the 90 % row marked", async ({
+    page,
+  }) => {
+    await mockPlanner(page);
+    await page.goto("/umstieg?bhf=8000207");
+    const answer = page.getByTestId("answer");
+    await expect(
+      answer.getByRole("heading", { name: "In Köln Hbf reichten 11 min für 9 von 10 Ankünften" }),
+    ).toBeVisible();
+    await expect(answer.getByText("n = 48.210 Ankünfte · letzte 120 Tage")).toBeVisible();
+    await expect(answer.getByRole("table")).toBeVisible();
+    await expect(answer.getByText(/Verspätung der Ankunft plus .*5\smin/)).toBeVisible();
+    // The sentence names the 90 % row, so that row is the one filled.
+    const rows = answer.getByRole("row");
+    await expect(rows.nth(2)).toContainText("90");
+    const fill = await rows.nth(2).evaluate((el) => getComputedStyle(el).backgroundColor);
+    const clear = await rows.nth(1).evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(fill).not.toBe(clear);
+    expect(await rows.nth(3).evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(clear);
+  });
+
   test("the slack writes puffer and the next request carries it; the default is not written", async ({
     page,
   }) => {
@@ -51,6 +72,42 @@ test.describe("desktop", () => {
     await page.getByLabel("Umstiegspuffer").selectOption("5");
     await expect(page).toHaveURL(/\/umstieg\?bhf=8000207$/);
     await expect.poll(() => lastQuery(requests)).toEqual({ bhf: "8000207", umstieg_min: "5" });
+  });
+
+  test("the slack select has our chevron, not the browser's arrow", async ({ page }) => {
+    await mockPlanner(page);
+    await page.goto("/umstieg?bhf=8000207");
+    const slack = page.getByLabel("Umstiegspuffer");
+    await expect(slack).toHaveCSS("appearance", "none");
+    await expect(slack.locator("xpath=..").locator("svg")).toHaveCount(1);
+    // The chevron does not take the click: it lands on the select.
+    const chevron = (await slack.locator("xpath=..").locator("svg").boundingBox())!;
+    expect(
+      await slack.evaluate((el, p) => el === document.elementFromPoint(p.x, p.y), {
+        x: chevron.x + chevron.width / 2,
+        y: chevron.y + chevron.height / 2,
+      }),
+    ).toBe(true);
+  });
+
+  test("the skeleton is as tall as the answer's card", async ({ page }) => {
+    await mockPlanner(page);
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(
+      (url) => url.pathname === "/umstiegszeit",
+      async (route) => {
+        await held;
+        await route.fallback();
+      },
+    );
+    await page.goto("/umstieg?bhf=8000207");
+    const skeleton = page.getByRole("status").filter({ hasText: "Daten werden geladen" });
+    await expect(skeleton).toBeVisible();
+    const before = (await skeleton.boundingBox())!.height;
+    release();
+    const after = (await page.getByTestId("answer").boundingBox())!.height;
+    expect(Math.abs(before - after)).toBeLessThanOrEqual(12);
   });
 
   test("without a station a prompt asks for one, and a pick writes bhf", async ({ page }) => {

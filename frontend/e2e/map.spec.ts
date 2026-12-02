@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { formatPeriod, localLabel } from "../src/metrics";
 import { EMPTY_KARTE, fontsReady, karteFixture, linienFixture, mockApi, queryOf } from "./fixtures";
 
@@ -115,6 +115,26 @@ test("?bhf= opens the panel; Schließen removes bhf and keeps the rest", async (
   await p.getByRole("button", { name: "Schließen" }).click();
   await expect(page).toHaveURL(/\/karte\?g=fern$/);
   await expect(panel(page)).toHaveCount(0);
+});
+
+test("the panel's planner action is a link, not 'bald', until /datenstand has answered", async ({
+  page,
+}) => {
+  await mockApi(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(
+    (url) => url.pathname === "/datenstand",
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.goto("/karte?bhf=8000207");
+  await expect(panel(page).getByRole("link", { name: "Verbindung ab hier" })).toBeVisible();
+  await expect(panel(page).getByText("bald", { exact: true })).toHaveCount(0);
+  release();
+  await expect(panel(page).getByText("bald", { exact: true })).toHaveCount(1);
 });
 
 test("the panel closes with Escape", async ({ page }) => {
@@ -505,6 +525,73 @@ test.describe("mobile", { tag: "@phone" }, () => {
     expect(scroll).toEqual({ x: true, y: true });
   });
 });
+
+test(
+  "the legend button and the open legend stay clear of the attribution on a phone",
+  { tag: "@phone" },
+  async ({ page, isMobile }) => {
+    test.skip(!isMobile, "mobile layout");
+    await mockApi(page);
+    await page.goto("/karte");
+    await expect(map(page)).toHaveAttribute("data-ready", "true");
+    const attribution = page.locator(".maplibregl-ctrl-attrib");
+    const apart = async (other: Locator) => {
+      const a = (await attribution.boundingBox())!;
+      const b = (await other.boundingBox())!;
+      return a.y >= b.y + b.height || a.y + a.height <= b.y || a.x >= b.x + b.width;
+    };
+    const toggle = page.getByRole("button", { name: "Legende" });
+    expect(await apart(toggle)).toBe(true);
+    await toggle.click();
+    await expect(page.getByText("Größe = Anzahl Halte")).toBeVisible();
+    expect(await apart(legend(page))).toBe(true);
+    // The other state of the attribution (it opens on load and folds with its button) clears it too.
+    await page.locator("summary.maplibregl-ctrl-attrib-button").click();
+    await expect.poll(() => apart(legend(page))).toBe(true);
+  },
+);
+
+test(
+  "on a 320 × 568 phone the legend button and the open legend stay clear of the attribution",
+  { tag: "@phone" },
+  async ({ page, isMobile }) => {
+    test.skip(!isMobile, "mobile layout");
+    await page.setViewportSize({ width: 320, height: 568 });
+    await mockApi(page);
+    await page.goto("/karte");
+    await expect(map(page)).toHaveAttribute("data-ready", "true");
+    const attribution = page.locator(".maplibregl-ctrl-attrib");
+    const apart = async (other: Locator) => {
+      const a = (await attribution.boundingBox())!;
+      const b = (await other.boundingBox())!;
+      return a.y >= b.y + b.height || a.y + a.height <= b.y || a.x >= b.x + b.width;
+    };
+    const toggle = page.getByRole("button", { name: "Legende" });
+    expect(await apart(toggle)).toBe(true);
+    await toggle.click();
+    await expect(page.getByText("Größe = Anzahl Halte")).toBeVisible();
+    expect(await apart(toggle)).toBe(true);
+    expect(await apart(legend(page))).toBe(true);
+  },
+);
+
+test(
+  "the open legend leaves the zoom buttons clear on a phone",
+  { tag: "@phone" },
+  async ({ page, isMobile }) => {
+    test.skip(!isMobile, "mobile layout");
+    await mockApi(page);
+    await page.goto("/karte");
+    await expect(map(page)).toHaveAttribute("data-ready", "true");
+    await page.getByRole("button", { name: "Legende" }).click();
+    await expect(page.getByText("Größe = Anzahl Halte")).toBeVisible();
+    const zoom = (await page
+      .locator(".maplibregl-ctrl-bottom-right .maplibregl-ctrl-group")
+      .boundingBox())!;
+    const open = (await legend(page).boundingBox())!;
+    expect(open.x + open.width).toBeLessThanOrEqual(zoom.x);
+  },
+);
 
 test("the attribution sits below the zoom buttons", { tag: "@phone" }, async ({ page }) => {
   await mockApi(page);

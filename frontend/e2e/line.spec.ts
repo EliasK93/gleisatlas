@@ -15,9 +15,9 @@ import {
 
 // The step colours of theme.css as hex (the map reads the tokens) and as the browser reports them.
 const LIGHT = ["#2166ac", "#67a9cf", "#d8be5c", "#ef8a47", "#b2182b"];
-const DARK = ["#5aa2e6", "#8fc4e8", "#e3cb6e", "#f39a5c", "#e5576a"];
+const DARK = ["#3d85d1", "#8fc4e8", "#e3cb6e", "#f39a5c", "#e5576a"];
 const R1 = "rgb(33, 102, 172)";
-const R1_DARK = "rgb(90, 162, 230)";
+const R1_DARK = "rgb(61, 133, 209)";
 
 const section = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const route = (page: Page) => section(page, "Strecke");

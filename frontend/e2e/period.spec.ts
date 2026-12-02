@@ -23,6 +23,24 @@ test("the selects offer the months of /datenstand and default to the covered ran
   await expect(page).toHaveURL(/\/muster\/heatmap$/);
 });
 
+test("the selects have our chevron, not the browser's arrow, and the click lands on the select", async ({
+  page,
+}) => {
+  await mockApi(page);
+  await page.goto("/muster/heatmap");
+  for (const select of [von(page), bis(page), page.getByLabel("Gattung:")]) {
+    await expect(select).toHaveCSS("appearance", "none");
+    const chevron = select.locator("xpath=..").locator("svg");
+    await expect(chevron).toHaveCount(1);
+    const c = (await chevron.boundingBox())!;
+    const landed = await select.evaluate((el, p) => el === document.elementFromPoint(p.x, p.y), {
+      x: c.x + c.width / 2,
+      y: c.y + c.height / 2,
+    });
+    expect(landed, (await select.getAttribute("aria-label")) ?? "Gattung").toBe(true);
+  }
+});
+
 test("picking von and bis writes them to the URL and the next request carries them", async ({
   page,
 }) => {

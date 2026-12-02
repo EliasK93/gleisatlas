@@ -198,15 +198,27 @@ export default function ZeitverlaufPage() {
   return (
     <Page>
       <MusterSwitch />
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="mb-1.5 text-[12.5px] text-text-3">{t("nav.discover")}</p>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="mb-1.5 text-[13px] text-text-3">{t("nav.discover")}</p>
           <PageTitle>{t("nav.timeline")}</PageTitle>
           <p className="mt-1.5 max-w-[68ch] text-text-2">{t(day ? "zv.lead.day" : "zv.lead")}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+          {/* On a phone the line link goes under the lead, so Teilen keeps its place beside the title. */}
           {f.linie && (
-            <Link to={{ pathname: linePath(f.linie), search: linePageSearch(f) }} className="btn">
+            <Link
+              to={{ pathname: linePath(f.linie), search: linePageSearch(f) }}
+              className="btn mt-3 md:hidden"
+            >
+              {t("line.open")}
+            </Link>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {f.linie && (
+            <Link
+              to={{ pathname: linePath(f.linie), search: linePageSearch(f) }}
+              className="btn max-md:hidden"
+            >
               {t("line.open")}
             </Link>
           )}
@@ -322,24 +334,47 @@ function View({
                     <TrendLine rows={rows} scale={scale} value={trendOf("ausfall")} cls={CANCEL} />
                   </>
                 ) : (
-                  rows.map((r, i) => {
-                    const v = cancelRate(r);
-                    if (v === null) return null;
-                    const w = Math.max((width - PAD.l - PAD.r) / rows.length - 3, 2);
-                    return (
-                      <rect
-                        key={r.key}
-                        data-testid="bar"
-                        x={scale.x(i) - w / 2}
-                        y={scale.y(v)}
-                        width={w}
-                        height={scale.y(0) - scale.y(v)}
-                        rx={2}
-                        fillOpacity={thin(r, "ausfall") ? 0.45 : 1}
-                        className="fill-cancel"
-                      />
-                    );
-                  })
+                  <>
+                    {/* Thin months are hatched, not faded: a lighter bar reads as darker on a dark surface. */}
+                    <defs>
+                      <pattern
+                        id="zc-hatch"
+                        width="6"
+                        height="6"
+                        patternUnits="userSpaceOnUse"
+                        patternTransform="rotate(45)"
+                      >
+                        <line
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="6"
+                          strokeWidth="2.5"
+                          className="stroke-cancel"
+                        />
+                      </pattern>
+                    </defs>
+                    {rows.map((r, i) => {
+                      const v = cancelRate(r);
+                      if (v === null) return null;
+                      const w = Math.max((width - PAD.l - PAD.r) / rows.length - 3, 2);
+                      const hatched = thin(r, "ausfall");
+                      return (
+                        <rect
+                          key={r.key}
+                          data-testid="bar"
+                          x={scale.x(i) - w / 2}
+                          y={scale.y(v)}
+                          width={w}
+                          height={scale.y(0) - scale.y(v)}
+                          rx={2}
+                          fill={hatched ? "url(#zc-hatch)" : undefined}
+                          strokeWidth={hatched ? 1 : undefined}
+                          className={hatched ? "stroke-cancel" : "fill-cancel"}
+                        />
+                      );
+                    })}
+                  </>
                 )}
               </>
             )}
@@ -354,7 +389,7 @@ function View({
       <section aria-labelledby="zv-main" className="card min-w-0">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div>
-            <h2 id="zv-main" className="text-base font-[620]">
+            <h2 id="zv-main" className="text-base font-semibold">
               {mainName}
             </h2>
             <p className="text-[13px] text-text-2">{title}</p>
@@ -405,41 +440,43 @@ function View({
             )}
           </Sized>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-2">
-          {!asTable && (
-            <>
-              {day && <span>{t("zv.legend.trend")}</span>}
-              {delay && (
-                <span>
-                  {t(
-                    day
-                      ? metric === "p90"
-                        ? "zv.legend.bandDayP90"
-                        : "zv.legend.bandDay"
-                      : metric === "p90"
-                        ? "zv.legend.bandP90"
-                        : "zv.legend.band",
-                  )}
-                </span>
-              )}
-              <span>{t("zv.legend.dashed")}</span>
-              {widened && (
-                <span>
-                  {t("zv.legend.coverage", {
-                    until: formatMonth(monthOf(rows[at(coverage) - 1].key)),
-                    from: formatMonth(coverage),
-                  })}
-                </span>
-              )}
-            </>
-          )}
+        <div className="mt-3 flex items-start justify-between gap-x-4 text-xs text-text-2">
+          <div className="flex min-w-0 flex-col gap-1">
+            {!asTable && (
+              <>
+                {day && <span>{t("zv.legend.trend")}</span>}
+                {delay && (
+                  <span>
+                    {t(
+                      day
+                        ? metric === "p90"
+                          ? "zv.legend.bandDayP90"
+                          : "zv.legend.bandDay"
+                        : metric === "p90"
+                          ? "zv.legend.bandP90"
+                          : "zv.legend.band",
+                    )}
+                  </span>
+                )}
+                <span>{t("zv.legend.dashed")}</span>
+                {widened && (
+                  <span>
+                    {t("zv.legend.coverage", {
+                      until: formatMonth(monthOf(rows[at(coverage) - 1].key)),
+                      from: formatMonth(coverage),
+                    })}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
           <TableToggle on={asTable} onToggle={() => setAsTable(!asTable)} />
         </div>
       </section>
 
       {!asTable && !cancel && (
         <section aria-labelledby="zv-cancel" className="card min-w-0">
-          <h2 id="zv-cancel" className="mb-3 text-base font-[620]">
+          <h2 id="zv-cancel" className="mb-3 text-base font-semibold">
             {names.ausfall}
           </h2>
           {cancelChart(false)}
@@ -504,7 +541,7 @@ function Table({ rows, metric }: { rows: Row[]; metric: Metric }) {
         <tbody>
           {rows.map((r) => (
             <tr key={r.key} className="border-t border-border">
-              <th scope="row" className="py-1.5 pr-3 text-left font-[550] whitespace-nowrap">
+              <th scope="row" className="py-1.5 pr-3 text-left font-medium whitespace-nowrap">
                 {rowLabel(r)}
               </th>
               {keys.map((k) => (
@@ -571,7 +608,7 @@ export function Sparkline({
         onPointerLeave={(e) => e.pointerType === "mouse" && setTip(null)}
       >
         <p className="mb-1 flex items-baseline gap-2">
-          <b className="text-[22px] font-[650] tabular-nums">
+          <b className="text-xl font-semibold tabular-nums">
             {latest ? show("puenktlich", stats(latest), "").text : "–"}
           </b>
           <span className="text-[13px] text-text-2">
@@ -604,7 +641,7 @@ export function Sparkline({
   return (
     <section aria-labelledby="st-history" className="card min-w-0">
       <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h2 id="st-history" className="text-base font-[620]">
+        <h2 id="st-history" className="text-base font-semibold">
           {t("station.history")}
         </h2>
         <Link to={to} className="hit inline-block text-[13px] text-text-2 hover:text-text">

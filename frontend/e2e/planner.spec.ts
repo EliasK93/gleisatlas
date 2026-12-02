@@ -357,6 +357,55 @@ test.describe("desktop", () => {
     }
   });
 
+  test("rows without a note have one height, a note adds at most a line, and n = has one slot", async ({
+    page,
+  }) => {
+    await open(page);
+    await expect(rows(page)).toHaveCount(6);
+    const height = async (dep: string) => (await row(page, dep).boundingBox())!.height;
+    const plain = [await height("8:10"), await height("8:20"), await height("9:11")];
+    expect(new Set(plain.map(Math.round)).size).toBe(1);
+    // A note grows its row by one line of 12 px text; the row with two notes (thin and estimated
+    // as independent) by two.
+    for (const [dep, lines] of [
+      ["8:30", 1],
+      ["8:40", 2],
+    ] as const) {
+      const taller = (await height(dep)) - plain[0];
+      expect(taller, dep).toBeGreaterThan(0);
+      expect(taller, dep).toBeLessThanOrEqual(lines * 26);
+    }
+    // The notes sit on a line under the row, as wide as the row.
+    const thin = row(page, "8:30");
+    const note = (await thin.getByText("◌ Wenig Daten (n = 9)", { exact: false }).boundingBox())!;
+    const band = (await thin.getByTestId("band").boundingBox())!;
+    expect(note.y).toBeGreaterThan(band.y + band.height - 2);
+    // `n = …` ends at the same x in every row that has it, whatever chips come before it.
+    const rights = [];
+    for (const dep of ["8:10", "8:20", "9:11"]) {
+      const chip = (await row(page, dep)
+        .getByText(/^n = \d+$/)
+        .boundingBox())!;
+      rights.push(Math.round(chip.x + chip.width));
+    }
+    expect(new Set(rights).size).toBe(1);
+  });
+
+  test("the cancellation figure is quiet text, only the transfer figure is a bordered link", async ({
+    page,
+  }) => {
+    await open(page);
+    const change = row(page, "8:20");
+    const cancel = change.getByTitle(/^Ausfallrisiko 3/);
+    await expect(cancel).toHaveText(/✕ 3\s%$/);
+    await expect(cancel).toHaveCSS("border-top-width", "0px");
+    await expect(cancel).toHaveCSS("font-size", "12px");
+    await expect(cancel).toHaveCSS("color", "rgb(93, 102, 117)");
+    await expect(
+      change.getByRole("link", { name: /Umstieg in Koblenz Hbf klappte in 71 %/ }),
+    ).toHaveCSS("border-top-width", "1px");
+  });
+
   test("the transfer chip carries a slack that is not the default", async ({ page }) => {
     await open(page, `${BASE}&puffer=8`);
     await expect(
@@ -430,6 +479,22 @@ test.describe("desktop", () => {
     await expect(deps).toHaveText(["8:10", "8:20", "8:30", "8:40", "9:11", "8:05"]);
     await sort.selectOption("risiko");
     await expect(deps).toHaveText(["8:10", "9:11", "8:20", "8:30", "8:40", "8:05"]);
+  });
+
+  test("the sort select has our chevron, not the browser's arrow, and the click lands on the select", async ({
+    page,
+  }) => {
+    await open(page);
+    const sort = page.getByLabel("Sortieren");
+    await expect(sort).toHaveCSS("appearance", "none");
+    const chevron = sort.locator("xpath=..").locator("svg");
+    await expect(chevron).toHaveCount(1);
+    const c = (await chevron.boundingBox())!;
+    const landed = await sort.evaluate((el, p) => el === document.elementFromPoint(p.x, p.y), {
+      x: c.x + c.width / 2,
+      y: c.y + c.height / 2,
+    });
+    expect(landed).toBe(true);
   });
 
   test("with an arrival time the share in time is offered and is the default sort", async ({
@@ -642,6 +707,106 @@ test.describe("desktop", () => {
     expect(await lines(group(page, "Wochentag"))).toHaveLength(1);
   });
 
+  test("the weekday chips are a Segmented like the other single choices, the full width of the form", async ({
+    page,
+  }) => {
+    await open(page, `${BASE}&wochentag=so`);
+    const days = group(page, "Wochentag");
+    await expect(days).toHaveCSS("background-color", "rgb(238, 240, 243)");
+    await expect(pressed(page, "Wochentag", "So")).toHaveCSS(
+      "background-color",
+      "rgb(255, 255, 255)",
+    );
+    const box = (await days.boundingBox())!;
+    const field = (await page.getByRole("button", { name: /^Von/ }).boundingBox())!;
+    expect(Math.abs(box.width - field.width)).toBeLessThanOrEqual(1);
+    const widths = await days
+      .getByRole("button")
+      .evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().width)));
+    expect(widths).toHaveLength(7);
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
+  });
+
+  test("the word before the time stands in the time row, not after the switch", async ({
+    page,
+  }) => {
+    await open(page, `${BASE}&an=10:30`);
+    const form = page.getByRole("form", { name: "Suche" });
+    const word = (await form.getByText("bis", { exact: true }).boundingBox())!;
+    const field = (await page.getByLabel("Ankunft bis").boundingBox())!;
+    const switcher = (await group(page, "Abfahrt oder Ankunft").boundingBox())!;
+    expect(word.y).toBeGreaterThanOrEqual(switcher.y + switcher.height - 2);
+    expect(Math.abs(word.y + word.height / 2 - (field.y + field.height / 2))).toBeLessThan(6);
+    expect(word.x + word.width).toBeLessThanOrEqual(field.x);
+    // A window reads "zwischen 09:00 und 10:30" on one line.
+    await page.goto(`${BASE}&an=09:00-10:30`);
+    const between = (await form.getByText("zwischen", { exact: true }).boundingBox())!;
+    const start = (await page.getByLabel("Beginn des Zeitfensters").boundingBox())!;
+    expect(Math.abs(between.y + between.height / 2 - (start.y + start.height / 2))).toBeLessThan(6);
+    expect(between.x + between.width).toBeLessThanOrEqual(start.x);
+  });
+
+  test("the safer connection is plain text with the time in bold, not accent-coloured", async ({
+    page,
+  }) => {
+    await open(page);
+    const change = row(page, "8:20");
+    await change.getByRole("button", { expanded: false }).click();
+    const sentence = change.getByText(/^Mit der Verbindung um/);
+    await expect(sentence).toHaveCSS("color", "rgb(20, 24, 32)");
+    await expect(sentence.locator("b")).toHaveText("9:11");
+    await expect(sentence.locator("b")).toHaveCSS("font-weight", "600");
+  });
+
+  test("each bin has a hairline edge and even the smallest bar is 3 px high", async ({ page }) => {
+    await open(page, BASE, {
+      verbindungen: (q) => {
+        const v = verbindungenFixture(q);
+        const [none, ice, ...rest] = v.verbindungen;
+        // 2 % of the arrivals beside the 35 % bin: it would draw under 2 px at a 28 px scale.
+        const small = { ...ice, ankuenfte: [...ice.ankuenfte, { an: 566, anteil: 0.02 }] };
+        return { ...v, verbindungen: [none, small, ...rest] };
+      },
+    });
+    const all = bins(row(page, "8:10"));
+    await expect(all).toHaveCount(3);
+    await expect(all.first()).toHaveCSS("box-shadow", /0px 0px 0px 1px inset/);
+    const heights = await all.evaluateAll((els) =>
+      els.map((e) => e.getBoundingClientRect().height),
+    );
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(3);
+  });
+
+  test("the station fields show a bar, not the EVA number, until the name is there", async ({
+    page,
+  }) => {
+    await page.clock.setSystemTime(NOW);
+    await mockPlanner(page);
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(
+      (url) => url.pathname === "/stationen/8000207",
+      async (route) => {
+        await held;
+        await route.fallback();
+      },
+    );
+    await page.goto(BASE);
+    try {
+      await expect(page.getByTestId("name-skeleton")).toHaveCount(1);
+      // Neither the field nor the results header shows the number while the name is on its way.
+      await expect(page.getByText("EVA 8000207")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Nach/ })).toContainText(
+        "Frankfurt (Main) Hbf",
+      );
+    } finally {
+      release();
+    }
+    await expect(page.getByRole("button", { name: /^Von/ })).toContainText("Köln Hbf");
+    await expect(page.getByTestId("name-skeleton")).toHaveCount(0);
+    await expect(rows(page).first()).toBeVisible();
+  });
+
   test("an empty answer offers a wider window, more transfers and all categories", async ({
     page,
   }) => {
@@ -837,4 +1002,59 @@ test.describe("phone", { tag: "@phone" }, () => {
     await expect(page.getByRole("button", { name: /^Nächster Donnerstag/ })).toBeVisible();
     expect(await noScroll(page)).toBe(true);
   });
+
+  test("with both stations set, time and day fold into one line and the first row is on the first screen", async ({
+    page,
+  }) => {
+    await open(page, `${BASE}&an=10:30&wochentag=fr`);
+    await expect(rows(page).first()).toBeVisible();
+    const summary = page.getByText("Ankunft bis 10:30 · Fr", { exact: true });
+    await expect(summary).toBeVisible();
+    await expect(page.getByLabel("Ankunft bis")).toBeHidden();
+    const first = (await rows(page).first().boundingBox())!;
+    expect(first.y + 44).toBeLessThanOrEqual(812);
+    // The line opens the two groups again.
+    await summary.click();
+    await expect(page.getByLabel("Ankunft bis")).toBeVisible();
+    await expect(group(page, "Wochentag")).toBeVisible();
+    // A window and a date read the same way.
+    await page.goto(`${BASE}&an=09:00-10:30&datum=2026-11-20`);
+    await expect(page.getByText("Ankunft zwischen 09:00 und 10:30 · Fr., 20.11.")).toBeVisible();
+  });
+
+  test("without both stations the form stays open, and so does a time that needs a hint", async ({
+    page,
+  }) => {
+    await open(page, "/planen?start=8000207");
+    await expect(page.getByLabel("Abfahrt ab")).toBeVisible();
+    await expect(page.getByText("Weitere Optionen")).toBeVisible();
+    await page.goto(`${BASE}&ab=08:00-08:10`);
+    await expect(page.getByLabel("Beginn des Zeitfensters")).toBeVisible();
+    await expect(
+      page.getByText("Das Zeitfenster muss zwischen 15 Minuten und 4 Stunden lang sein."),
+    ).toBeVisible();
+  });
+
+  test("the transfer sentence of an expanded row uses the width of the card", async ({ page }) => {
+    await open(page);
+    await row(page, "8:20").getByRole("button", { expanded: false }).click();
+    const sentence = (await row(page, "8:20")
+      .getByText(/^Umstieg in Koblenz Hbf \(6 min\)/)
+      .boundingBox())!;
+    expect(sentence.width).toBeGreaterThan(260);
+  });
 });
+
+test(
+  "Teilen stands beside the title, not on a row of its own",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await open(page);
+    await expect(rows(page).first()).toBeVisible();
+    const title = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+    const share = (await page.getByRole("button", { name: "Teilen" }).boundingBox())!;
+    expect(share.y).toBeLessThanOrEqual(title.y + 2);
+    expect(share.y + share.height).toBeGreaterThan(title.y);
+    expect(share.x).toBeGreaterThan(title.x + title.width / 2);
+  },
+);

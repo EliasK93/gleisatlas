@@ -144,7 +144,7 @@ export const share = (pct: number) => withUnit(pct > 0 && pct < 0.5 ? "< 1" : in
 
 /** Lower limits in minutes of the seven delay bins of `verteilung`; the first bin (including early
  * arrivals) and the last are open. */
-const BIN_FROM = [0, 1, 3, 6, 10, 20, 30];
+export const BIN_FROM = [0, 1, 3, 6, 10, 20, 30];
 export const binLabel = (i: number) =>
   i === 0
     ? `< ${BIN_FROM[1]}`

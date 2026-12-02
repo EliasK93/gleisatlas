@@ -4,6 +4,7 @@ import {
   fontsReady,
   linienFixture,
   mockApi,
+  mockPlanner,
   queryOf,
   STATIONS,
   statistikFixture,
@@ -46,6 +47,30 @@ test("the header shows name, identifier, breadcrumb and the actions", async ({ p
   await expect(page.getByRole("button", { name: /^Bahnhof/ })).toHaveCount(0);
 });
 
+test("the planner actions are links, not 'bald', until /datenstand has answered", async ({
+  page,
+}) => {
+  await mockApi(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(
+    (url) => url.pathname === "/datenstand",
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.goto("/bahnhof/8000207");
+  const main = page.getByRole("main");
+  for (const name of ["Verbindung ab hier", "Umstiege hier prüfen"])
+    await expect(main.getByRole("link", { name })).toBeVisible();
+  await expect(main.getByText("bald", { exact: true })).toHaveCount(0);
+  release();
+  // The answer has no plan dates: now "bald" is honest.
+  await expect(main.getByText("bald", { exact: true })).toHaveCount(2);
+  await expect(main.getByRole("link", { name: "Verbindung ab hier" })).toHaveCount(0);
+});
+
 test("a bhf key is dropped from the URL", async ({ page }) => {
   await mockApi(page);
   await page.goto("/bahnhof/8000207?bhf=8000105&g=fern");
@@ -57,7 +82,6 @@ test("four tiles with value, sentence, meta and a coloured edge", async ({ page 
   await page.goto("/bahnhof/8000207");
   await expect(tiles(page)).toHaveCount(4);
   const [onTime, typical, bad, cancelled] = await tiles(page).all();
-  const meta = "n = 33.744 Halte · Sept. 2026";
   const rows: [Locator, string[], string][] = [
     [onTime, ["Pünktlichkeit", "67 %", "6 von 10 Ankünften pünktlich"], R4],
     [typical, ["Typische Verspätung", "3 min", "Die Hälfte der Züge ist weniger spät"], R3],
@@ -66,9 +90,54 @@ test("four tiles with value, sentence, meta and a coloured edge", async ({ page 
   ];
   for (const [tile, texts, colour] of rows) {
     for (const text of texts) await expect(tile).toContainText(text);
-    await expect(tile).toContainText(meta);
+    // The count and the period are two lines, so the period never breaks apart.
+    await expect(tile.getByText("n = 33.744 Halte", { exact: true })).toBeVisible();
+    await expect(tile.getByText("Sept. 2026", { exact: true })).toBeVisible();
     await expect(edge(tile)).toHaveCSS("background-color", colour);
   }
+});
+
+test(
+  "a period of several months wraps only at its dash and stays inside its tile at 320 px",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await mockApi(page, undefined, undefined, (s, g) => ({
+      ...statistikFixture(s, g),
+      von: "2025-09",
+      bis: "2026-09",
+    }));
+    await page.goto("/bahnhof/8000207");
+    await expect(tiles(page)).toHaveCount(4);
+    await fontsReady(page);
+    const outside = await page.evaluate(() => {
+      const found: string[] = [];
+      for (const li of Array.from(document.querySelectorAll('[aria-label="Kennzahlen"] li'))) {
+        const tile = li.getBoundingClientRect();
+        for (const p of Array.from(li.querySelectorAll("p"))) {
+          const range = document.createRange();
+          range.selectNodeContents(p);
+          for (const r of Array.from(range.getClientRects()))
+            if (r.right > tile.right + 0.5)
+              found.push(`${p.textContent}: ${r.right} > ${tile.right}`);
+        }
+      }
+      return found;
+    });
+    expect(outside).toEqual([]);
+    // Each month stays whole: the period breaks at the dash into two lines.
+    const first = tiles(page).first();
+    await expect(first.getByText("Sept. 2025 –", { exact: true })).toBeVisible();
+    await expect(first.getByText("Sept. 2026", { exact: true })).toBeVisible();
+  },
+);
+
+test("the Teilen button shows its label on desktop", async ({ page, isMobile }) => {
+  test.skip(isMobile, "desktop layout");
+  await mockApi(page);
+  await page.goto("/bahnhof/8000207");
+  const label = page.getByRole("button", { name: "Teilen" }).getByText("Teilen");
+  expect((await label.boundingBox())!.width).toBeGreaterThan(20);
 });
 
 test("a share of 96 % reads 9 von 10, never 10", async ({ page }) => {
@@ -138,6 +207,125 @@ test("the distribution has 7 delay bars and a separate ausgefallen bar", async (
   }
   await expect(bars.nth(7)).toContainText("ausgefallen");
   await expect(bars.nth(7)).toContainText("4,3 %");
+});
+
+test("the bins are labelled by their edges, and the ranges stay for screen readers", async ({
+  page,
+}) => {
+  await mockApi(page);
+  await page.goto("/bahnhof/8000207");
+  const card = section(page, "So verteilen sich die Ankünfte");
+  // The unit follows the last edge only.
+  await expect(card.getByTestId("bin-edge")).toHaveText(["1", "3", "6", "10", "20", "30 min"]);
+  await expect(card.getByText("10–20 min zu spät: 5 %")).toBeAttached();
+  await expect(card.getByText("10–20", { exact: true })).toHaveCount(0);
+});
+
+test("the groups card has plain labels, one value column and ends with its content", async ({
+  page,
+  isMobile,
+}) => {
+  await mockApi(page);
+  await page.goto("/bahnhof/8000207");
+  const groups = section(page, "Nach Zuggattung");
+  await expect(groups.getByRole("listitem")).toHaveCount(2);
+  const [regional, fern] = await groups.getByRole("listitem").all();
+  // A word, not a train-type code: no outlined tag.
+  await expect(regional.getByText("Regionalverkehr", { exact: true })).toHaveCSS(
+    "border-top-width",
+    "0px",
+  );
+  // The value column is as wide for "n = 30.000" as for "n = 3.744", so the tracks are as long.
+  const tracks = await Promise.all(
+    [regional, fern].map(async (row) => (await row.locator("div").first().boundingBox())!),
+  );
+  expect(tracks[0].width).toBe(tracks[1].width);
+  if (!isMobile) {
+    const heatmap = (await section(page, "Wochentag × Uhrzeit").boundingBox())!;
+    expect((await groups.boundingBox())!.height).toBeLessThan(heatmap.height);
+  }
+});
+
+test("the station's lines put approximate rows after the solid ones and those with too little data last, in both orders", async ({
+  page,
+}) => {
+  const line = (i: number, n: number, puenktlich: number) => ({
+    linie: `RE ${i}:8000207`,
+    name: `RE ${i} · Köln Hbf`,
+    typ: "RE",
+    n,
+    ausfallquote: 0,
+    median: 2,
+    p90: 8,
+    puenktlich,
+  });
+  // The API's order is worst first, so the noisy row with 30 stops would lead.
+  await mockApi(page, undefined, undefined, undefined, undefined, () => [
+    line(1, 30, 0.05),
+    line(2, 1000, 0.4),
+    line(3, 1000, 0.9),
+    line(4, 9, 0.5),
+  ]);
+  await page.goto("/bahnhof/8000207");
+  await expect(lines(page)).toHaveCount(4);
+  await expect(lines(page)).toContainText(["RE 2 ·", "RE 3 ·", "RE 1 ·", "RE 4 ·"]);
+  await expect(lines(page).nth(2)).toContainText("~5 %");
+  await section(page, "Linien an diesem Bahnhof")
+    .getByRole("button", { name: "Beste zuerst" })
+    .click();
+  await expect(lines(page)).toContainText(["RE 3 ·", "RE 2 ·", "RE 1 ·", "RE 4 ·"]);
+});
+
+test("while the name is unknown the identifier stands once, not as title and as meta line", async ({
+  page,
+}) => {
+  await mockApi(page);
+  await page.route(
+    (url) => url.pathname === "/stationen/8000207/statistik",
+    () => new Promise(() => {}),
+  );
+  await page.goto("/bahnhof/8000207");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("EVA 8000207");
+  await expect(page.getByRole("main").getByText("EVA 8000207", { exact: true })).toHaveCount(1);
+});
+
+test("the skeleton's blocks are as tall as the content that replaces them", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "desktop layout");
+  await mockApi(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(
+    (url) => url.pathname === "/stationen/8000207/statistik",
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.goto("/bahnhof/8000207");
+  const skeleton = page.getByRole("status").filter({ hasText: "Daten werden geladen" });
+  await expect(skeleton).toBeVisible();
+  await fontsReady(page);
+  const heights = async (blocks: Locator[]) =>
+    Promise.all(blocks.map(async (b) => Math.round((await b.boundingBox())!.height)));
+  const before = await heights([
+    skeleton.locator("> div").nth(0),
+    skeleton.locator("> div").nth(1),
+    skeleton.locator("> div").nth(2),
+  ]);
+  release();
+  await expect(tiles(page)).toHaveCount(4);
+  await expect(section(page, "Nach Zuggattung")).toBeVisible();
+  const after = await heights([
+    page.getByRole("list", { name: "Kennzahlen" }),
+    section(page, "So verteilen sich die Ankünfte"),
+    section(page, "Wochentag × Uhrzeit"),
+  ]);
+  before.forEach((h, i) =>
+    expect(Math.abs(h - after[i]), `block ${i}: ${h} vs ${after[i]}`).toBeLessThanOrEqual(12),
+  );
 });
 
 test("mini heatmap and categories follow the metric; the heatmap link carries bhf", async ({
@@ -634,6 +822,56 @@ test.describe("mobile", { tag: "@phone" }, () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+  });
+
+  test("Teilen is icon-only on a phone and keeps its name", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/bahnhof/8000207");
+    const share = page.getByRole("button", { name: "Teilen" });
+    const box = (await share.boundingBox())!;
+    expect([box.width, box.height]).toEqual([44, 44]);
+    // The text stays for screen readers but takes no room.
+    expect((await share.getByText("Teilen").boundingBox())!.width).toBeLessThanOrEqual(1);
+  });
+
+  test("the header's three buttons share one row that scrolls sideways", async ({ page }) => {
+    await mockPlanner(page);
+    await page.goto("/bahnhof/8000207");
+    const buttons = [
+      page.getByRole("button", { name: "Teilen" }),
+      page.getByRole("link", { name: "Verbindung ab hier" }),
+      page.getByRole("link", { name: "Umstiege hier prüfen" }),
+    ];
+    const boxes = await Promise.all(buttons.map(async (b) => (await b.boundingBox())!));
+    const centre = (b: { y: number; height: number }) => b.y + b.height / 2;
+    for (const b of boxes) expect(Math.abs(centre(b) - centre(boxes[0]))).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  });
+
+  test("no two labels of the distribution's bins overlap", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/bahnhof/8000207");
+    const card = section(page, "So verteilen sich die Ankünfte");
+    await expect(card.getByTestId("bin-edge")).toHaveCount(6);
+    await fontsReady(page);
+    // The text's own box: an element box would hide text that runs out of its cell.
+    const ink = (l: Locator) =>
+      l.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const { x, width } = range.getBoundingClientRect();
+        return { x, right: x + width };
+      });
+    const labels = [
+      ...(await card.getByTestId("bin-edge").all()),
+      card.getByTestId("bin-cancelled"),
+    ];
+    const boxes = await Promise.all(labels.map(ink));
+    boxes.forEach((b, i) => {
+      if (i > 0) expect(boxes[i - 1].right, `label ${i}`).toBeLessThanOrEqual(b.x);
+    });
   });
 
   test("small controls have a hit area of at least 44 px", async ({ page }) => {

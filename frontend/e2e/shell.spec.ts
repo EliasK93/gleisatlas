@@ -153,10 +153,35 @@ test.describe("desktop", () => {
     for (const name of REMOVED) await expect(nav.getByText(name)).toHaveCount(0);
     // The "Bald" group is gone; the lowercase "bald" tags of the planner entries stay.
     await expect(nav.getByText("Bald", { exact: true })).toHaveCount(0);
+    // The newest complete day, not the last month, and the stations on a line of their own.
     const note = page.getByTestId("data-note");
-    await expect(note.getByText("Datenstand: Sept. 2026 · 5.219 Bahnhöfe")).toBeVisible();
+    await expect(note.getByText("Daten bis 30. Sept. 2026", { exact: true })).toBeVisible();
+    await expect(note.getByText("5.219 Bahnhöfe", { exact: true })).toBeVisible();
+    await expect(note).not.toContainText("Datenstand");
     await expect(note).toContainText("Kein Angebot der Deutschen Bahn");
     await expect(note).not.toContainText("piebro");
+  });
+
+  test("the planner entries are links, not 'bald', until /datenstand has answered", async ({
+    page,
+  }) => {
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(
+      (url) => url.pathname === "/datenstand",
+      async (route) => {
+        await held;
+        await route.fallback();
+      },
+    );
+    await page.goto("/umstieg");
+    const nav = page.getByRole("navigation", { name: "Hauptnavigation" });
+    for (const name of UNBUILT) await expect(nav.getByRole("link", { name })).toBeVisible();
+    await expect(nav.getByText("bald", { exact: true })).toHaveCount(0);
+    release();
+    // The answer has no plan dates: now "bald" is honest.
+    await expect(nav.getByText("bald", { exact: true })).toHaveCount(2);
+    for (const name of UNBUILT) await expect(nav.getByRole("link", { name })).toHaveCount(0);
   });
 
   test("Live-Lage is a link after Karte, current on its page and keeps the metric", async ({
@@ -274,8 +299,21 @@ test.describe("mobile", { tag: "@phone" }, () => {
     await expect(main.getByText("Live-Lage")).toHaveCount(0);
     for (const name of REMOVED) await expect(main.getByText(name)).toHaveCount(0);
     const note = main.getByTestId("data-note");
-    await expect(note.getByText("Datenstand: Sept. 2026 · 5.219 Bahnhöfe")).toBeVisible();
-    await expect(note).toContainText("Kein Angebot der Deutschen Bahn");
+    await expect(note.getByText("Daten bis 30. Sept. 2026", { exact: true })).toBeVisible();
+    await expect(note.getByText("5.219 Bahnhöfe", { exact: true })).toBeVisible();
+    // The footer on this page already says it is not a DB offer, so the card does not.
+    await expect(note).not.toContainText("Kein Angebot der Deutschen Bahn");
+    await expect(page.getByRole("contentinfo")).toContainText("Kein Angebot der Deutschen Bahn");
     await expect(note).not.toContainText("piebro");
+  });
+
+  test("Mehr lists the planner entries in the sidebar's order", async ({ page }) => {
+    await page.goto("/mehr");
+    const main = page.getByRole("main");
+    // Until /datenstand has answered the entries are links; wait for the settled "bald" ones.
+    await expect(main.getByText("bald", { exact: true })).toHaveCount(2);
+    const connection = (await main.getByText("Verbindung planen", { exact: true }).boundingBox())!;
+    const transfer = (await main.getByText("Umstieg prüfen", { exact: true }).boundingBox())!;
+    expect(connection.y).toBeLessThan(transfer.y);
   });
 });

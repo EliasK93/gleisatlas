@@ -22,7 +22,7 @@ export type IconName = keyof typeof PATHS;
 
 export function Icon({
   name,
-  className = "size-[18px]",
+  className = "size-5",
   strokeWidth = 1.8,
 }: {
   name: IconName;

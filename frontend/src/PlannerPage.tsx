@@ -11,7 +11,7 @@ import {
 import { Link, Navigate, useSearchParams } from "react-router";
 import { api, must, useDatenstand, useStation } from "./api";
 import { clock } from "./fahrplan";
-import { DayField, SlackField, StationField } from "./Filters";
+import { DayField, Select, SlackField, StationField } from "./Filters";
 import { t, tx, type MessageKey } from "./i18n";
 import { Icon } from "./Icon";
 import { LicenceLink } from "./LegalPages";
@@ -226,6 +226,11 @@ export default function PlannerPage() {
     eva && (s.data?.name ?? t("filter.eva", { eva }));
   const startName = name(startStation, f.start);
   const zielName = name(zielStation, f.ziel);
+  // A name still on its way: the form shows a bar and the results wait, so no EVA number shows.
+  const loading = {
+    start: !!f.start && startStation.isPending,
+    ziel: !!f.ziel && zielStation.isPending,
+  };
   // An hour more: later for departures, earlier for arrivals, so the arrival time stays.
   const wider =
     fenster + 60 <= WINDOW_MAX &&
@@ -259,7 +264,7 @@ export default function PlannerPage() {
     );
   } else if (!windowOk) body = null;
   else if (q.isError) body = <ErrorBanner onRetry={() => q.refetch()} />;
-  else if (!q.data) body = <Skeleton />;
+  else if (!q.data || loading.start || loading.ziel) body = <Skeleton />;
   else if (q.data === "unavailable")
     body = <EmptyCard title={t("plan.unavailable")} hint={t("plan.unavailableHint")} />;
   else if (q.data === "unknown")
@@ -297,7 +302,7 @@ export default function PlannerPage() {
       <>
         <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 className="text-[17px] font-[620]">
+            <h2 className="text-xl font-semibold">
               {list.length === 1 ? t("plan.count.one") : t("plan.count", { n: int(list.length) })}
             </h2>
             <p className="text-[13px] text-text-2">
@@ -328,9 +333,9 @@ export default function PlannerPage() {
 
   return (
     <Page>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="mb-1.5 text-[12.5px] text-text-3">{t("nav.plan")}</div>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="mb-1.5 text-[13px] text-text-3">{t("nav.plan")}</div>
           <PageTitle>{t("nav.connection")}</PageTitle>
           <p className="mt-1 max-w-[640px] text-text-2">{t("plan.lead")}</p>
         </div>
@@ -341,6 +346,7 @@ export default function PlannerPage() {
           f={f}
           set={set}
           names={{ start: startName, ziel: zielName }}
+          loading={loading}
           datum={datum}
           from={from}
           first={first}
@@ -371,7 +377,7 @@ function Skeleton() {
     <div className="flex flex-col gap-3">
       <SlowHint />
       <Pulse className="flex animate-pulse flex-col gap-2">
-        <div className="h-[34px] rounded-xl bg-surface-2" />
+        <div className="h-9 rounded-xl bg-surface-2" />
         {[1, 2, 3, 4].map((i) => (
           <div key={i} className="h-[78px] rounded-xl bg-surface-2" />
         ))}
@@ -380,14 +386,15 @@ function Skeleton() {
   );
 }
 
-const LABEL = "text-xs font-[550] text-text-2";
-const BOX = "h-11 w-full min-w-0 rounded-lg border border-border bg-surface px-2.5 md:h-[38px]";
+const LABEL = "text-xs font-medium text-text-2";
+const BOX = "h-11 w-full min-w-0 rounded-lg border border-border bg-surface px-2.5 md:h-9";
 
 /** The form: every change writes the URL at once, there is no submit button. */
 function Form({
   f,
   set,
   names,
+  loading,
   datum,
   from,
   first,
@@ -398,6 +405,8 @@ function Form({
   f: Plan;
   set: (change: PlanChange) => void;
   names: { start?: string; ziel?: string };
+  /** True while a station's name is on its way: the field shows a bar, not the EVA number. */
+  loading: { start: boolean; ziel: boolean };
   datum: string;
   /** The default day, which a picked date equal to it leaves unwritten. */
   from: string;
@@ -447,36 +456,19 @@ function Form({
       <SlackField value={f.puffer} onChange={(puffer) => set({ puffer })} />
     </>
   );
-  return (
-    <form
-      aria-label={t("plan.form")}
-      onSubmit={(e) => e.preventDefault()}
-      className="card flex flex-col gap-4 lg:sticky lg:top-4"
-    >
-      <div className="relative flex flex-col gap-2">
-        <StationField
-          id="plan-start"
-          label={t("plan.from")}
-          name={names.start}
-          onPick={(start) => set({ start })}
-        />
-        <StationField
-          id="plan-ziel"
-          label={t("plan.to")}
-          name={names.ziel}
-          onPick={(ziel) => set({ ziel })}
-        />
-        <button
-          type="button"
-          aria-label={t("plan.swap")}
-          title={t("plan.swap")}
-          onClick={() => set((c) => ({ start: c.ziel, ziel: c.start }))}
-          className="hit absolute top-1/2 right-10 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-full border border-border bg-surface text-text-2 hover:text-text"
-        >
-          <Icon name="xfer" className="size-4 rotate-90" />
-        </button>
-      </div>
-
+  // Zeit and Tag, as a sentence "Ankunft bis 10:30 · Fr" for the fold on a phone.
+  const day = f.wochentag ? CHIPS[WEEKDAYS.indexOf(f.wochentag)].label : formatShortDay(datum);
+  const summary = `${t(`plan.bezug.${f.bezug}`)} ${
+    f.bis
+      ? `${t("plan.between")} ${f.zeit} ${t("plan.and")} ${f.bis}`
+      : `${t(`plan.at.${f.bezug}`)} ${f.zeit}`
+  } · ${day}`;
+  // With both stations set the question is answered: the time and day fold into the line above,
+  // open again for a time that needs its hint.
+  const compact = narrow && !!f.start && !!f.ziel;
+  const [whenOpen, setWhenOpen] = useState(!windowOk);
+  const when = (
+    <>
       <Field label={t("plan.time")}>
         <Segmented
           label={t("plan.timeMode")}
@@ -488,44 +480,47 @@ function Form({
           onChange={mode}
           className="py-1.5 md:p-0"
         />
-        {/* Reads as a sentence: "Abfahrt ab 08:00", "Ankunft zwischen 08:00 und 09:30". */}
+        <Segmented
+          label={t("plan.bezug")}
+          options={[
+            { value: "ab", label: t("plan.bezug.ab") },
+            { value: "an", label: t("plan.bezug.an") },
+          ]}
+          value={f.bezug}
+          onChange={(bezug) => set({ bezug })}
+          className="py-1.5 md:p-0"
+        />
+        {/* Reads as a sentence: "ab 08:00", "bis 10:30", "zwischen 08:00 und 09:30". */}
         <div className="flex items-center gap-2 text-[13px] text-text-2">
-          <Segmented
-            label={t("plan.bezug")}
-            options={[
-              { value: "ab", label: t("plan.bezug.ab") },
-              { value: "an", label: t("plan.bezug.an") },
-            ]}
-            value={f.bezug}
-            onChange={(bezug) => set({ bezug })}
-            className="py-1.5 md:p-0"
-          />
-          <span>{f.bis ? t("plan.between") : t(`plan.at.${f.bezug}`)}</span>
+          {f.bis ? (
+            <>
+              <span>{t("plan.between")}</span>
+              <TimeField
+                label={t("plan.windowStart")}
+                value={f.zeit}
+                describedBy={describedBy}
+                onPick={(zeit) => set({ zeit })}
+              />
+              <span>{t("plan.and")}</span>
+              <TimeField
+                label={t("plan.windowEnd")}
+                value={f.bis}
+                describedBy={describedBy}
+                onPick={(bis) => set({ bis })}
+              />
+            </>
+          ) : (
+            <>
+              <span>{t(`plan.at.${f.bezug}`)}</span>
+              <TimeField
+                label={t(`plan.time.${f.bezug}`)}
+                value={f.zeit}
+                describedBy={describedBy}
+                onPick={(zeit) => set({ zeit })}
+              />
+            </>
+          )}
         </div>
-        {f.bis ? (
-          <div className="flex items-center gap-2 text-[13px] text-text-2">
-            <TimeField
-              label={t("plan.windowStart")}
-              value={f.zeit}
-              describedBy={describedBy}
-              onPick={(zeit) => set({ zeit })}
-            />
-            <span>{t("plan.and")}</span>
-            <TimeField
-              label={t("plan.windowEnd")}
-              value={f.bis}
-              describedBy={describedBy}
-              onPick={(bis) => set({ bis })}
-            />
-          </div>
-        ) : (
-          <TimeField
-            label={t(`plan.time.${f.bezug}`)}
-            value={f.zeit}
-            describedBy={describedBy}
-            onPick={(zeit) => set({ zeit })}
-          />
-        )}
         {!windowOk && (
           <p id={hint} className="text-[13px] text-r5">
             {t(f.bis ? "plan.windowHint" : "plan.timeHint")}
@@ -551,23 +546,14 @@ function Form({
           className="py-1.5 md:p-0"
         />
         {f.wochentag ? (
-          <div role="group" aria-label={t("plan.weekday")} className="grid grid-cols-7 gap-1">
-            {CHIPS.map(({ code, label }) => (
-              <button
-                key={code}
-                type="button"
-                aria-pressed={f.wochentag === code}
-                onClick={() => set({ wochentag: code })}
-                className={`hit h-8 cursor-pointer rounded-[7px] border text-[13px] font-medium ${
-                  f.wochentag === code
-                    ? "border-transparent bg-accent-soft text-accent"
-                    : "border-border bg-surface text-text-2 hover:bg-surface-2"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          // The seven days share the form's width, so the buttons give up their side padding.
+          <Segmented
+            label={t("plan.weekday")}
+            options={CHIPS.map(({ code, label }) => ({ value: code, label }))}
+            value={f.wochentag}
+            onChange={(wochentag) => set({ wochentag })}
+            className="py-1.5 md:p-0 [&_button]:flex-1 [&_button]:px-0 [&>div]:flex [&>div]:w-full [&>div]:flex-nowrap"
+          />
         ) : (
           <div className={`${BOX} flex items-center px-1`}>
             <DayField
@@ -580,6 +566,59 @@ function Form({
           </div>
         )}
       </Field>
+    </>
+  );
+  return (
+    <form
+      aria-label={t("plan.form")}
+      onSubmit={(e) => e.preventDefault()}
+      className="card flex flex-col gap-4 lg:sticky lg:top-4"
+    >
+      <div className="relative flex flex-col gap-2">
+        <div className="relative">
+          <StationField
+            id="plan-start"
+            label={t("plan.from")}
+            name={loading.start ? "" : names.start}
+            onPick={(start) => set({ start })}
+          />
+          {loading.start && <NameBar />}
+        </div>
+        <div className="relative">
+          <StationField
+            id="plan-ziel"
+            label={t("plan.to")}
+            name={loading.ziel ? "" : names.ziel}
+            onPick={(ziel) => set({ ziel })}
+          />
+          {loading.ziel && <NameBar />}
+        </div>
+        <button
+          type="button"
+          aria-label={t("plan.swap")}
+          title={t("plan.swap")}
+          onClick={() => set((c) => ({ start: c.ziel, ziel: c.start }))}
+          className="hit absolute top-1/2 right-10 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-full border border-border bg-surface text-text-2 hover:text-text"
+        >
+          <Icon name="xfer" className="size-4 rotate-90" />
+        </button>
+      </div>
+
+      {compact ? (
+        <details
+          className="group"
+          open={whenOpen || !windowOk}
+          onToggle={(e) => setWhenOpen(e.currentTarget.open)}
+        >
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between font-medium">
+            {summary}
+            <Icon name="chev" className="size-4 transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="flex flex-col gap-4 pt-2">{when}</div>
+        </details>
+      ) : (
+        when
+      )}
 
       {narrow ? (
         <details className="group">
@@ -596,6 +635,15 @@ function Form({
     </form>
   );
 }
+
+/** Stands in for a station's name until it is there, so the field never shows the EVA number. */
+const NameBar = () => (
+  <i
+    aria-hidden="true"
+    data-testid="name-skeleton"
+    className="pointer-events-none absolute bottom-3 left-3 h-4 w-28 animate-pulse rounded bg-surface-2"
+  />
+);
 
 /** A labelled group of controls. */
 const Field = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -657,18 +705,18 @@ function SortSelect({
   return (
     <div className="flex items-center gap-2 text-[13px] text-text-2">
       <label htmlFor={id}>{t("plan.sort")}</label>
-      <select
+      <Select
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value as PlanSort)}
-        className="h-11 cursor-pointer rounded-lg border border-border bg-surface px-2 text-text md:h-8"
+        className="h-11 cursor-pointer rounded-lg border border-border bg-surface pr-7 pl-2 text-text md:h-8"
       >
         {PLAN_SORTS.filter((s) => deadline || s !== "frist").map((s) => (
           <option key={s} value={s}>
             {t(`plan.sort.${s}`)}
           </option>
         ))}
-      </select>
+      </Select>
     </div>
   );
 }
@@ -684,7 +732,7 @@ function Legend({ deadline }: { deadline: boolean }) {
     <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-2">
       {item(
         <span aria-hidden="true" className="flex items-center">
-          <i className="h-1.5 w-[18px] rounded-l-full bg-text-3/40" />
+          <i className="h-1.5 w-5 rounded-l-full bg-text-3/40" />
           <i className="h-3.5 w-0.5 bg-text" />
         </span>,
         "plan.legend.travel",
@@ -709,7 +757,7 @@ function Legend({ deadline }: { deadline: boolean }) {
   );
 }
 
-const ROW = "grid gap-x-4 gap-y-2 px-4 xl:grid-cols-[170px_minmax(0,1fr)_190px] xl:items-center";
+const ROW = "grid gap-x-4 gap-y-2 px-4 xl:grid-cols-[152px_minmax(0,1fr)_224px] xl:items-center";
 
 function Results({
   list,
@@ -745,16 +793,16 @@ function Results({
     <div
       className={`overflow-hidden rounded-xl border border-border bg-surface transition-opacity ${dimmed ? "opacity-60" : ""}`}
     >
-      <div aria-hidden="true" className={`${ROW} h-[34px] border-b border-border bg-surface-2`}>
+      <div aria-hidden="true" className={`${ROW} h-9 border-b border-border bg-surface-2`}>
         <span className="max-xl:hidden" />
-        <div ref={scale} className="relative h-full text-[11.5px] text-text-3 tabular-nums">
+        <div ref={scale} className="relative h-full text-[11px] text-text-3 tabular-nums">
           {/* A tick label under the deadline's label would show through it. */}
           {axis.ticks
             .filter((tick) => deadline === undefined || Math.abs(tick - deadline) > axis.step / 3)
             .map((tick) => (
               <span
                 key={tick}
-                className="absolute top-[9px] -translate-x-1/2"
+                className="absolute top-2.5 -translate-x-1/2"
                 style={{ left: axis.x(tick) }}
               >
                 {formatMinutes(tick)}
@@ -763,7 +811,7 @@ function Results({
           {deadline !== undefined && (
             <span
               data-testid="deadline"
-              className="absolute bottom-[-1px] -translate-x-1/2 rounded-t-md border border-b-0 border-border bg-surface px-1.5 py-px text-[11px] font-[650] text-text"
+              className="absolute bottom-[-1px] -translate-x-1/2 rounded-t-md border border-b-0 border-border bg-surface px-1.5 py-px text-[11px] font-semibold text-text"
               style={{ left: axis.x(deadline) }}
             >
               {formatMinutes(deadline)}
@@ -865,7 +913,7 @@ function Row({
         >
           {/* Fixed slots sized for "23:59", so the times line up across the rows. */}
           <span className="flex items-baseline gap-1.5 tabular-nums">
-            <span data-testid="dep" className="min-w-[2.9em] text-right text-[17px] font-[650]">
+            <span data-testid="dep" className="min-w-[2.9em] text-right text-xl font-semibold">
               {formatMinutes(v.ab)}
             </span>
             <span aria-hidden="true" className="text-[13px] text-text-3">
@@ -903,7 +951,7 @@ function Row({
                 {v.median === null
                   ? t("plan.medianNone")
                   : tx("plan.median", {
-                      time: <b className="font-[650] tabular-nums">{formatMinutes(v.median)}</b>,
+                      time: <b className="font-semibold tabular-nums">{formatMinutes(v.median)}</b>,
                     })}
               </p>
               {deadline !== undefined && v.frist_anteil !== null && (
@@ -915,16 +963,21 @@ function Row({
                 </p>
               )}
               <Chips v={v} puffer={puffer} />
-              {thin && (
-                <p className="text-xs text-text-2">
-                  <span aria-hidden="true">◌ </span>
-                  {t("plan.low", { n: int(v.n) })}
-                </p>
-              )}
-              {v.unabhaengig && <p className="text-xs text-text-2">{t("plan.independent")}</p>}
             </>
           )}
         </div>
+        {/* The notes get a line of their own under the row, so a long one never stretches the right column. */}
+        {!none && (thin || v.unabhaengig) && (
+          <div className="flex flex-col gap-0.5 text-xs text-text-2 xl:col-span-3">
+            {thin && (
+              <p>
+                <span aria-hidden="true">◌ </span>
+                {t("plan.low", { n: int(v.n) })}
+              </p>
+            )}
+            {v.unabhaengig && <p>{t("plan.independent")}</p>}
+          </div>
+        )}
       </div>
       {open && <Details id={id} v={v} data={data} later={later} deadline={deadline} />}
     </li>
@@ -977,11 +1030,11 @@ function Band({ v, axis, deadline }: { v: Verbindung; axis: Axis; deadline?: num
           <i
             key={i}
             data-testid="bin"
-            className={`absolute bottom-2.5 rounded-t-sm ${fill}`}
+            className={`absolute bottom-2.5 rounded-t-sm ring-1 ring-text/20 ring-inset ${fill}`}
             style={{
               ...span(at, at + axis.bin),
               width: `max(2px, calc(${axis.x(at + axis.bin)} - ${axis.x(at)} - 1px))`,
-              height: `${Math.max(2, (s / top) * 28)}px`,
+              height: `${Math.max(3, (s / top) * 28)}px`,
             }}
           />
         );
@@ -1008,10 +1061,10 @@ const CHIP =
 /** ✕ the cancellation risk, ⇄ each transfer's share held (a link to its station's check), n. */
 function Chips({ v, puffer }: { v: Verbindung; puffer: number }) {
   return (
-    <div className="flex flex-wrap gap-1">
+    <div className="flex min-h-6 flex-wrap items-center gap-1">
       {v.ausfallrisiko !== null && (
         <span
-          className={`${CHIP} text-cancel`}
+          className="px-1 text-xs text-cancel tabular-nums"
           title={t("plan.cancelChip", { share: pct(v.ausfallrisiko) })}
         >
           <span className="sr-only">{t("plan.cancelChip", { share: pct(v.ausfallrisiko) })}</span>
@@ -1042,7 +1095,7 @@ function Chips({ v, puffer }: { v: Verbindung; puffer: number }) {
         );
       })}
       {!v.wenig_daten && (
-        <span className={`${CHIP} border-transparent text-text-3`}>n = {int(v.n)}</span>
+        <span className="ml-auto px-1 text-xs text-text-3 tabular-nums">n = {int(v.n)}</span>
       )}
     </div>
   );
@@ -1097,7 +1150,7 @@ function Details({
               </Stop>
               <Stop time={leg.an} station={leg.nach_name} />
               {next && w && (
-                <p className="my-1 ml-[60px] rounded-lg bg-surface-2 px-3 py-2">
+                <p className="my-1 ml-0 rounded-lg bg-surface-2 px-3 py-2 md:ml-[60px]">
                   {ok === null
                     ? t("plan.changeNone", { station: leg.nach_name, min: next.ab - leg.an })
                     : t("plan.change", {
@@ -1110,7 +1163,7 @@ function Details({
                 </p>
               )}
               {next?.durch && (
-                <p className="my-1 ml-[60px] px-3 text-text-3">
+                <p className="my-1 ml-0 px-3 text-text-3 md:ml-[60px]">
                   {t("plan.through", { station: leg.nach_name })}
                 </p>
               )}
@@ -1119,14 +1172,14 @@ function Details({
         })}
       </div>
       {safer && (
-        <p className="mt-2 text-[13px] font-medium text-accent">
+        <p className="mt-2 text-[13px] text-text">
           {safer.umstiege === 0
-            ? t("plan.alternativeDirect", {
-                time: formatMinutes(safer.ab),
+            ? tx("plan.alternativeDirect", {
+                time: <b className="font-semibold">{formatMinutes(safer.ab)}</b>,
                 diff: signed(safer.an - v.an),
               })
-            : t("plan.alternative", {
-                time: formatMinutes(safer.ab),
+            : tx("plan.alternative", {
+                time: <b className="font-semibold">{formatMinutes(safer.ab)}</b>,
                 diff: signed(safer.an - v.an),
                 share: pct(Math.min(...safer.wechsel.map((w) => held(w.risiko) ?? 0))),
               })}

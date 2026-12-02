@@ -254,10 +254,29 @@ test.describe("desktop", () => {
     await expect(svg.getByText("ab hier alle Bahnhöfe")).toHaveCount(0);
     // The note names the months from /datenstand: the one before full coverage, and the first.
     await expect(
-      page.getByText("Bis Okt 25 nur rund 130 große Bahnhöfe, ab Nov 25 alle."),
+      page.getByText("Bis Okt 25 nur rund 130 große Bahnhöfe, ab Nov 25 alle", { exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Als Tabelle anzeigen" }).click();
     await expect(page.getByText(/rund 130 große Bahnhöfe/)).toHaveCount(0);
+  });
+
+  test("the notes under the chart stand in a column, with the table toggle on the first line", async ({
+    page,
+  }) => {
+    await mockApi(page);
+    await page.goto(MONTHLY);
+    await expect(chart(page)).toBeVisible();
+    await fontsReady(page);
+    const dashedNote = page.getByText(/^Gestrichelt oder schraffiert/);
+    const coverage = page.getByText(/^Bis Okt 25 nur rund 130/);
+    const toggle = page.getByRole("button", { name: "Als Tabelle anzeigen" });
+    const [a, b, c] = [dashedNote, coverage, toggle].map((l) => l.boundingBox());
+    const [first, second, button] = [(await a)!, (await b)!, (await c)!];
+    // One note under the other, flush left; the toggle is on the right of the first line.
+    expect(second.x).toBeCloseTo(first.x, 0);
+    expect(second.y).toBeGreaterThan(first.y + first.height - 2);
+    expect(button.x).toBeGreaterThan(first.x + first.width);
+    expect(button.y).toBeLessThan(second.y);
   });
 
   test("the coverage marker is left out when the range starts at full coverage", async ({
@@ -319,6 +338,12 @@ test.describe("desktop", () => {
     await expect(bars).toBeVisible();
     await expect(bars.getByTestId("bar")).toHaveCount(26);
     await expect(bars.getByTestId("bar").first()).toHaveCSS("fill", CANCEL);
+    // The thin months (2025-02 with 9 stops and gap hours, 2025-06 with gap hours) are hatched at
+    // full opacity, not faded: lightness means nothing in a dark theme, the pattern reads in both.
+    const hatched = bars.locator('[data-testid="bar"][fill^="url("]');
+    await expect(hatched).toHaveCount(2);
+    await expect(bars.locator('[data-testid="bar"][fill-opacity]')).toHaveCount(0);
+    await expect(bars.locator("pattern line")).toHaveCSS("stroke", CANCEL);
     // A scroll clears the tooltip, so bring the chart into view first.
     await fontsReady(page);
     await bars.scrollIntoViewIfNeeded();
@@ -758,3 +783,18 @@ test("after 5 seconds the skeleton says the server is starting, and counts the s
   await page.clock.fastForward(3000);
   await expect(hint).toContainText(/\((8|9|10) s\)/);
 });
+
+test(
+  "Teilen stands beside the title, not on a row of its own",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await mockApi(page);
+    await page.goto(MONTHLY);
+    await expect(chart(page)).toBeVisible();
+    const title = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+    const share = (await page.getByRole("button", { name: "Teilen" }).boundingBox())!;
+    expect(share.y).toBeLessThanOrEqual(title.y + 2);
+    expect(share.y + share.height).toBeGreaterThan(title.y);
+    expect(share.x).toBeGreaterThan(title.x + title.width / 2);
+  },
+);

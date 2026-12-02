@@ -77,6 +77,8 @@ const FADED = 0.2;
 const MASK = 0.6;
 /** Free space between a measured card and the start view of Germany. */
 const CARD_GAP = 12;
+/** The same on a phone, where every px of height counts for the state cards of the Live-Lage page. */
+const PHONE_GAP = 8;
 /** Opacity of the dots with "~" values and of the hollow rings; both stay visible on either base map. */
 const PALE = 0.5;
 const VERY_PALE = 0.3;
@@ -87,11 +89,17 @@ const NO_STATIONS = { type: "FeatureCollection" as const, features: [] };
  * edge; on a phone the measured top edge of the bottom card stack, if given (`stack`).
  */
 function padding(card: HTMLElement, box: HTMLElement, stack?: HTMLElement | null) {
+  const gap = narrow.matches ? PHONE_GAP : CARD_GAP;
   const bottom = stack
-    ? box.getBoundingClientRect().bottom - stack.getBoundingClientRect().top + CARD_GAP
+    ? box.getBoundingClientRect().bottom - stack.getBoundingClientRect().top + gap
     : 40;
   return narrow.matches
-    ? { top: 140, bottom, left: 8, right: 8 }
+    ? {
+        top: card.getBoundingClientRect().bottom - box.getBoundingClientRect().top + gap,
+        bottom,
+        left: 8,
+        right: 8,
+      }
     : {
         top: card.getBoundingClientRect().bottom - box.getBoundingClientRect().top + CARD_GAP,
         bottom: 24,
@@ -412,8 +420,9 @@ export default function MapPage({ day = false }: { day?: boolean }) {
   let meta = "";
   if (q.isPending && !failed) meta = t("map.loading");
   else if (data)
+    // Live-Lage has no Gattung, so its line names none.
     meta =
-      t("map.meta", {
+      t(day ? "lage.meta" : "map.meta", {
         period: period ?? "–",
         category,
         x: int(data.stationen.length),
@@ -424,6 +433,7 @@ export default function MapPage({ day = false }: { day?: boolean }) {
       <StationMap
         card={card}
         stack={day ? stack : undefined}
+        lift={stack}
         panel={!!f.bhf}
         stations={data?.stationen}
         day={day}
@@ -454,7 +464,7 @@ export default function MapPage({ day = false }: { day?: boolean }) {
         >
           <div className="max-md:-mb-2.5">
             <DocTitle page={t(day ? "nav.live" : "nav.map")} />
-            <h1 className="text-lg leading-tight font-[650] tracking-[-0.015em] max-md:sr-only">
+            <h1 className="text-xl leading-tight font-semibold max-md:sr-only">
               {t(day ? "nav.live" : "nav.map")}
             </h1>
             <p className="mt-0.5 hidden text-[13px] text-text-2 md:block">
@@ -474,7 +484,7 @@ export default function MapPage({ day = false }: { day?: boolean }) {
 
         <div
           ref={stack}
-          className="absolute bottom-4 left-2.5 z-10 flex flex-col gap-2.5 md:pointer-events-auto md:static md:min-h-0 md:w-[300px]"
+          className="absolute bottom-4 left-2.5 z-10 flex flex-col gap-2.5 max-md:max-w-[calc(100vw-66px)] max-md:overflow-y-auto md:pointer-events-auto md:static md:min-h-0 md:w-[300px]"
         >
           {d && (
             <AreaCard
@@ -584,6 +594,7 @@ function LoadingCard() {
 function StationMap({
   card,
   stack,
+  lift,
   panel,
   stations,
   day,
@@ -602,6 +613,8 @@ function StationMap({
   card: RefObject<HTMLElement | null>;
   /** The bottom card stack, which the start view keeps clear of on a phone (Live-Lage only). */
   stack?: RefObject<HTMLElement | null>;
+  /** The bottom card stack of either map, which sits above the attribution on a phone. */
+  lift: RefObject<HTMLElement | null>;
   /** The station panel is open, which a state's fit keeps clear of on desktop. */
   panel: boolean;
   stations?: Entry[];
@@ -690,6 +703,12 @@ function StationMap({
       bounds: GERMANY,
       fitBoundsOptions: { padding: padding(card.current!, box.current!, stack?.current) },
     });
+    // On a phone the Live-Lage page keeps the map clear for its 16 state cards: the attribution
+    // opens on load, so it starts collapsed there and opens from its button. Karte keeps it open.
+    if (current().day && narrow.matches)
+      box
+        .current!.querySelector(".maplibregl-compact-show")
+        ?.classList.remove("maplibregl-compact-show");
     // The Live-Lage page's state areas, fetched once and kept for every base style.
     let shapes: Shapes | undefined;
     let gone = false;
@@ -757,11 +776,14 @@ function StationMap({
       m.getCanvas().style.cursor = "";
       setTip(null);
     });
+    // False once a click on the map has picked a station: from then on the start view stays.
+    let fitting = true;
     m.on("click", "stations", (e) => {
       const eva = e.features?.[0]?.properties.eva;
       if (!eva || !dots()) return;
       // The panel opening narrows the card; a click on the map must not move the camera.
       watch.disconnect();
+      fitting = false;
       pick(String(eva));
     });
     // MapLibre also turns events on the state cards (markers inside its container) into map events
@@ -822,13 +844,35 @@ function StationMap({
     const watch = new ResizeObserver(refit);
     watch.observe(card.current!);
     if (stack?.current) watch.observe(stack.current);
+    // On a phone the attribution opens expanded under the bottom cards: they sit 8 px above it, at
+    // its measured height, which grows with the style's own credits and shrinks with its button,
+    // and they stop 8 px short of the filter card (the open legend scrolls when they would not fit
+    // between the two). On desktop the cards are static and ignore all of this. Like with the
+    // cards' own size, the camera is fitted again to their new place while it is still the start view.
+    const attribution = el.querySelector(".maplibregl-ctrl-attrib");
+    const raise = new ResizeObserver(() => {
+      if (!lift.current || !box.current || !card.current || !attribution) return;
+      const floor = box.current.getBoundingClientRect().bottom;
+      const top = attribution.getBoundingClientRect().top;
+      lift.current.style.bottom = `${floor - top + 8}px`;
+      lift.current.style.maxHeight = narrow.matches
+        ? `${Math.max(0, top - 8 - (card.current.getBoundingClientRect().bottom + 8))}px`
+        : "";
+      if (fitting) refit();
+    });
+    if (attribution) {
+      raise.observe(attribution);
+      raise.observe(card.current!);
+      raise.observe(el);
+    }
     return () => {
       gone = true;
       watch.disconnect();
+      raise.disconnect();
       m.remove();
     };
     // `styled` is a ref, the same object on every render.
-  }, [card, stack, styled]);
+  }, [card, stack, lift, styled]);
 
   useEffect(() => {
     // While a new base style loads the layer is missing; style.load sets the latest fade.
@@ -961,25 +1005,30 @@ function Legend({
   return (
     <section
       aria-label={t("map.legend")}
-      className="rounded-xl border border-border bg-surface px-3 py-2 shadow-card md:min-h-0 md:w-[300px] md:overflow-y-auto md:px-3.5 md:py-3"
+      className="min-h-0 rounded-xl border border-border bg-surface px-3 py-2 shadow-card max-md:flex max-md:flex-col md:w-[300px] md:overflow-y-auto md:px-3.5 md:py-3"
     >
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="hit inline-flex cursor-pointer items-center gap-1 text-[12.5px] font-semibold md:hidden"
+        className="hit inline-flex shrink-0 cursor-pointer items-center gap-1 self-start text-[13px] font-semibold md:hidden"
       >
         {t("map.legend")}
         <Icon name="chev" className={`size-4 ${open ? "rotate-180" : ""}`} />
       </button>
-      <div className={open ? "mt-1.5 md:mt-0" : "hidden md:block"}>
+      {/* On a phone the open legend scrolls inside the room the cards have, so the button stays whole. */}
+      <div
+        className={
+          open ? "mt-1.5 max-md:min-h-0 max-md:overflow-y-auto md:mt-0" : "hidden md:block"
+        }
+      >
         <p className="text-[13px] font-semibold">
           {t(`metric.${metric}`)}
           {day && <span className="text-xs font-normal text-text-3"> · {t("map.day.help")}</span>}
         </p>
         <div aria-hidden="true" className="mt-2 mb-1 grid grid-cols-5 gap-0.5">
           {FILL[scale].map((c) => (
-            <i key={c} className={`block h-2.5 first:rounded-l-[5px] last:rounded-r-[5px] ${c}`} />
+            <i key={c} className={`block h-2.5 first:rounded-l-sm last:rounded-r-sm ${c}`} />
           ))}
         </div>
         <div className="grid grid-cols-5 gap-x-1 text-center text-[11px] text-text-3 tabular-nums">
@@ -988,12 +1037,12 @@ function Legend({
           ))}
         </div>
         {!day && (
-          <div className="mt-1 flex justify-between text-[11.5px] font-[550] text-text-2">
+          <div className="mt-1 flex justify-between text-xs font-medium text-text-2">
             <span>{t(`map.good.${metric}`)}</span>
             <span>{t(`map.bad.${metric}`)}</span>
           </div>
         )}
-        <div className="mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-[11.5px] text-text-2">
+        <div className="mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-text-2">
           {day && (
             <span className="inline-flex items-center gap-1.5">
               <i className="size-2.5 rounded-full bg-c3" />
