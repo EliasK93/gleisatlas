@@ -89,16 +89,16 @@ test.describe("grid (desktop)", () => {
     await expect(cell(page, 0, 0).getByText("90 %", { exact: true })).toBeVisible();
   });
 
-  test("Auf einen Blick names the worst and best slot and the thin cells", async ({ page }) => {
-    const card = page.getByRole("region", { name: "Auf einen Blick" });
+  test("Zusammenfassung names the worst and best slot and the thin cells", async ({ page }) => {
+    const card = page.getByRole("region", { name: "Zusammenfassung" });
     await expect(card).toContainText("Am unzuverlässigsten: Montag 2–3 Uhr · 59 % pünktlich");
     await expect(card).toContainText("Am zuverlässigsten: Montag 0–1 Uhr · 90 % pünktlich");
     await expect(card.locator("b", { hasText: "59 %" })).toBeVisible();
     await expect(card).toContainText("3 Felder haben zu wenige Halte für eine Aussage.");
   });
 
-  test("Auf einen Blick ends with its content and has no filler subtitle", async ({ page }) => {
-    const card = page.getByRole("region", { name: "Auf einen Blick" });
+  test("Zusammenfassung ends with its content and has no filler subtitle", async ({ page }) => {
+    const card = page.getByRole("region", { name: "Zusammenfassung" });
     await expect(card).toBeVisible();
     await expect(card.getByText("Automatisch aus den Daten formuliert")).toHaveCount(0);
     const grid = (await page.getByTestId("heatmap-grid").boundingBox())!;

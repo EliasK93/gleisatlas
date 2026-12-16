@@ -211,7 +211,7 @@ test.describe("desktop", () => {
       e ? NOT_FOUND : zeitverlaufFixture(e, l),
     );
     await page.goto("/muster/zeitverlauf?bhf=9999999&z=monat");
-    await expect(page.getByText("Diesen Bahnhof kennen wir nicht")).toBeVisible();
+    await expect(page.getByText("Bahnhof nicht gefunden")).toBeVisible();
     await page.getByRole("button", { name: "Auswahl entfernen" }).click();
     await expect(page).toHaveURL(/\/muster\/zeitverlauf\?z=monat$/);
     await expect(chart(page)).toBeVisible();
@@ -222,7 +222,7 @@ test.describe("desktop", () => {
       e ? NOT_FOUND : tagesverlaufFixture(e),
     );
     await page.goto("/muster/zeitverlauf?bhf=9999999");
-    await expect(page.getByText("Diesen Bahnhof kennen wir nicht")).toBeVisible();
+    await expect(page.getByText("Bahnhof nicht gefunden")).toBeVisible();
     await page.getByRole("button", { name: "Auswahl entfernen" }).click();
     await expect(page).toHaveURL(/\/muster\/zeitverlauf$/);
     await expect(chart(page, DAY)).toBeVisible();

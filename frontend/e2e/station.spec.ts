@@ -84,8 +84,16 @@ test("four tiles with value, sentence, meta and a coloured edge", async ({ page 
   const [onTime, typical, bad, cancelled] = await tiles(page).all();
   const rows: [Locator, string[], string][] = [
     [onTime, ["Pünktlichkeit", "67 %", "6 von 10 Ankünften pünktlich"], R4],
-    [typical, ["Typische Verspätung", "3 min", "Die Hälfte der Züge ist weniger spät"], R3],
-    [bad, ["Schlechteste 10 %", "21 min", "1 von 10 Ankünften ist mindestens so spät"], R5],
+    [
+      typical,
+      ["Typische Verspätung", "3 min", "Die Hälfte der Ankünfte ist weniger verspätet"],
+      R3,
+    ],
+    [
+      bad,
+      ["Schlechteste 10 %", "21 min", "1 von 10 Ankünften ist mindestens so viel verspätet"],
+      R5,
+    ],
     [cancelled, ["✕", "Ausfälle", "4,3 %", "etwa 1 von 23 Halten fällt aus"], CANCEL],
   ];
   for (const [tile, texts, colour] of rows) {
@@ -165,7 +173,7 @@ test("opening the full heatmap from the station page sends no second request", a
   await page.goto("/bahnhof/8000207");
   const hm = section(page, "Wochentag × Uhrzeit");
   await expect(hm.getByRole("img")).toBeVisible();
-  await hm.getByRole("link", { name: "Groß ansehen →" }).click();
+  await hm.getByRole("link", { name: "Heatmap öffnen →" }).click();
   await expect(page.getByRole("table")).toBeVisible();
   expect(requests.filter((u) => u.pathname === "/heatmap")).toHaveLength(1);
 });
@@ -186,7 +194,7 @@ test("every tile's term is a native title with the metric's explanation", async 
 test("the distribution has 7 delay bars and a separate ausgefallen bar", async ({ page }) => {
   await mockApi(page);
   await page.goto("/bahnhof/8000207");
-  const card = section(page, "So verteilen sich die Ankünfte");
+  const card = section(page, "Verteilung der Ankünfte nach Verspätung");
   await expect(card).toContainText("Anteil aller geplanten Halte nach Verspätung in Minuten");
   await expect(card).toContainText("← pünktlich (unter 6 min)");
   await expect(card).toContainText("verspätet →");
@@ -214,7 +222,7 @@ test("the bins are labelled by their edges, and the ranges stay for screen reade
 }) => {
   await mockApi(page);
   await page.goto("/bahnhof/8000207");
-  const card = section(page, "So verteilen sich die Ankünfte");
+  const card = section(page, "Verteilung der Ankünfte nach Verspätung");
   // The unit follows the last edge only.
   await expect(card.getByTestId("bin-edge")).toHaveText(["1", "3", "6", "10", "20", "30 min"]);
   await expect(card.getByText("10–20 min zu spät: 5 %")).toBeAttached();
@@ -320,7 +328,7 @@ test("the skeleton's blocks are as tall as the content that replaces them", asyn
   await expect(section(page, "Nach Zuggattung")).toBeVisible();
   const after = await heights([
     page.getByRole("list", { name: "Kennzahlen" }),
-    section(page, "So verteilen sich die Ankünfte"),
+    section(page, "Verteilung der Ankünfte nach Verspätung"),
     section(page, "Wochentag × Uhrzeit"),
   ]);
   before.forEach((h, i) =>
@@ -335,7 +343,7 @@ test("mini heatmap and categories follow the metric; the heatmap link carries bh
   await page.goto("/bahnhof/8000207?g=fern&k=median");
   const hm = section(page, "Wochentag × Uhrzeit");
   await expect(hm.getByRole("img", { name: /Typische Verspätung/ })).toBeVisible();
-  await expect(hm.getByRole("link", { name: "Groß ansehen →" })).toHaveAttribute(
+  await expect(hm.getByRole("link", { name: "Heatmap öffnen →" })).toHaveAttribute(
     "href",
     "/muster/heatmap?g=fern&bhf=8000207&k=median",
   );
@@ -720,7 +728,7 @@ test("little data gets a note and hatched, empty-looking tiles", async ({ page }
   await mockApi(page);
   await page.goto("/bahnhof/8000999");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Kleinstadt");
-  await expect(page.getByRole("main")).toContainText("Wenig Daten (n = 9) – Werte schwanken stark");
+  await expect(page.getByRole("main")).toContainText("Wenig Daten (n = 9), Werte schwanken stark");
   await expect(tiles(page).first()).toContainText("–");
   await expect(tiles(page).first()).toContainText("zu wenig Daten");
 });
@@ -749,10 +757,8 @@ test("the error state keeps the filters and recovers on retry", async ({ page })
 test("a station the API does not know offers a search", async ({ page }) => {
   await mockApi(page);
   await page.goto("/bahnhof/9999999?g=fern");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Diesen Bahnhof kennen wir nicht",
-  );
-  await expect(page.getByText("Vielleicht ein Tippfehler im Link?")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bahnhof nicht gefunden");
+  await expect(page.getByText("Der Link ist möglicherweise fehlerhaft.")).toBeVisible();
   const search = page.getByRole("combobox", { name: "Bahnhof suchen" });
   await search.fill("köln");
   await search.press("Enter");
@@ -763,9 +769,7 @@ test("a station the API does not know offers a search", async ({ page }) => {
 test("an invalid EVA is unknown without asking the API", async ({ page }) => {
   const requests = await mockApi(page);
   await page.goto("/bahnhof/abc");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Diesen Bahnhof kennen wir nicht",
-  );
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bahnhof nicht gefunden");
   expect(requests.some((u) => u.pathname.endsWith("/statistik"))).toBe(false);
 });
 
@@ -853,7 +857,7 @@ test.describe("mobile", { tag: "@phone" }, () => {
   test("no two labels of the distribution's bins overlap", async ({ page }) => {
     await mockApi(page);
     await page.goto("/bahnhof/8000207");
-    const card = section(page, "So verteilen sich die Ankünfte");
+    const card = section(page, "Verteilung der Ankünfte nach Verspätung");
     await expect(card.getByTestId("bin-edge")).toHaveCount(6);
     await fontsReady(page);
     // The text's own box: an element box would hide text that runs out of its cell.
@@ -890,7 +894,7 @@ test.describe("mobile", { tag: "@phone" }, () => {
       });
     const controls = [
       page.getByRole("navigation", { name: "Brotkrumen" }).getByRole("link", { name: "Karte" }),
-      page.getByRole("link", { name: "Groß ansehen →" }),
+      page.getByRole("link", { name: "Heatmap öffnen →" }),
       page.getByRole("link", { name: "Zeitverlauf →" }),
       page.getByRole("button", { name: "Teilen" }),
       page.getByRole("button", { name: "Ausfälle", exact: true }),

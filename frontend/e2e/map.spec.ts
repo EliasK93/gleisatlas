@@ -148,7 +148,7 @@ test("the panel closes with Escape", async ({ page }) => {
 test("little data gets a note in the panel", async ({ page }) => {
   await mockApi(page);
   await page.goto("/karte?bhf=8000999");
-  await expect(panel(page)).toContainText("Wenig Daten (n = 9) – Werte schwanken stark");
+  await expect(panel(page)).toContainText("Wenig Daten (n = 9), Werte schwanken stark");
 });
 
 test("a station without map data shows its name and a hint", async ({ page }) => {

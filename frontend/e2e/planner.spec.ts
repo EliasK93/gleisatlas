@@ -329,7 +329,7 @@ test.describe("desktop", () => {
     const change = row(page, "8:20");
     await expect(change).toContainText("1 Umstieg");
     await expect(
-      change.getByRole("link", { name: /Umstieg in Koblenz Hbf klappte in 71 %/ }),
+      change.getByRole("link", { name: /Anschluss in Koblenz Hbf: in 71 % der Fälle erreicht/ }),
     ).toHaveAttribute("href", "/umstieg?bhf=8000206");
     const merged = row(page, "9:11");
     await expect(merged.getByText("IC 55", { exact: true })).toBeVisible();
@@ -402,14 +402,14 @@ test.describe("desktop", () => {
     await expect(cancel).toHaveCSS("font-size", "12px");
     await expect(cancel).toHaveCSS("color", "rgb(93, 102, 117)");
     await expect(
-      change.getByRole("link", { name: /Umstieg in Koblenz Hbf klappte in 71 %/ }),
+      change.getByRole("link", { name: /Anschluss in Koblenz Hbf: in 71 % der Fälle erreicht/ }),
     ).toHaveCSS("border-top-width", "1px");
   });
 
   test("the transfer chip carries a slack that is not the default", async ({ page }) => {
     await open(page, `${BASE}&puffer=8`);
     await expect(
-      row(page, "8:20").getByRole("link", { name: /Umstieg in Koblenz Hbf/ }),
+      row(page, "8:20").getByRole("link", { name: /Anschluss in Koblenz Hbf/ }),
     ).toHaveAttribute("href", "/umstieg?bhf=8000206&puffer=8");
   });
 
@@ -556,7 +556,7 @@ test.describe("desktop", () => {
     await open(page, `${BASE}&an=10:30`);
     const change = row(page, "8:20");
     await change.getByRole("button", { expanded: false }).click();
-    await expect(change.getByRole("region")).toContainText("klappte in 71 %");
+    await expect(change.getByRole("region")).toContainText("in 71 % der Fälle erreicht");
     await expect(change).not.toContainText("Mit der Verbindung");
   });
 
@@ -586,8 +586,10 @@ test.describe("desktop", () => {
       },
     });
     await expect(row(page, "8:10")).toContainText("typisch 9:18");
-    await expect(row(page, "8:10")).not.toContainText("scheiterte");
-    await expect(row(page, "8:20")).toContainText("Mehr als die Hälfte der Fahrten scheiterte");
+    await expect(row(page, "8:10")).not.toContainText("nicht erreicht");
+    await expect(row(page, "8:20")).toContainText(
+      "Ziel in mehr als der Hälfte der Fälle nicht erreicht",
+    );
     await expect(row(page, "8:20")).not.toContainText("typisch");
   });
 
@@ -620,7 +622,7 @@ test.describe("desktop", () => {
     await toggle.click();
     await expect(change.getByRole("button", { expanded: true })).toBeVisible();
     await expect(change).toContainText(
-      "Umstieg in Koblenz Hbf (6 min) klappte in 71 %. Für 9 von 10 hätten 11 min gereicht.",
+      "Anschluss in Koblenz Hbf (6 min): in 71 % der Fälle erreicht. Für 9 von 10 hätten 11 min gereicht.",
     );
     await expect(change).toContainText("Mit der Verbindung um 9:11 (+11 min): ohne Umstieg");
     await expect(change).toContainText("Pünktlich: 70 % · n = 40 Tage · Mo–Fr");
@@ -649,12 +651,12 @@ test.describe("desktop", () => {
     });
     const train = row(page, "8:20");
     await expect(train.getByText("RE 11", { exact: true })).toHaveCount(1);
-    await expect(train.getByRole("link", { name: /Umstieg in/ })).toHaveCount(0);
+    await expect(train.getByRole("link", { name: /Anschluss in/ })).toHaveCount(0);
     await train.getByRole("button", { expanded: false }).click();
     await expect(train.getByRole("region")).toContainText(
       "Weiterfahrt ohne Umstieg in Koblenz Hbf",
     );
-    await expect(train.getByRole("region")).not.toContainText("klappte");
+    await expect(train.getByRole("region")).not.toContainText("der Fälle erreicht");
     await expect(train.getByRole("region").getByText("RE 11", { exact: true })).toHaveCount(2);
   });
 
@@ -1039,7 +1041,7 @@ test.describe("phone", { tag: "@phone" }, () => {
     await open(page);
     await row(page, "8:20").getByRole("button", { expanded: false }).click();
     const sentence = (await row(page, "8:20")
-      .getByText(/^Umstieg in Koblenz Hbf \(6 min\)/)
+      .getByText(/^Anschluss in Koblenz Hbf \(6 min\)/)
       .boundingBox())!;
     expect(sentence.width).toBeGreaterThan(260);
   });

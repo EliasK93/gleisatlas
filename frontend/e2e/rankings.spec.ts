@@ -20,8 +20,8 @@ const CANCEL = "rgb(93, 102, 117)";
 const column = (page: Page, name: string) => page.getByRole("region", { name });
 const WORST = "Am unzuverlässigsten";
 const BEST = "Am zuverlässigsten";
-const LOSE = "Verlieren am meisten Zeit";
-const MAKE_UP = "Holen am meisten auf";
+const LOSE = "Größter Zeitverlust";
+const MAKE_UP = "Größter Zeitgewinn";
 const MOST = "Die meisten";
 const FEWEST = "Die wenigsten";
 /** The mockApi arguments before `rankingAbschnitte` and `rekorde`, left at their defaults. */
@@ -1275,11 +1275,11 @@ test.describe("the new tabs in English", () => {
         return column(page, name).getByRole("listitem").first();
       };
       await page.goto("/muster/rankings?typ=abschnitte");
-      const lose = await open("Lose the most time");
+      const lose = await open("Largest time loss");
       await expect(lose).toContainText("Verlustvon 0 → Verlustnach 0");
       await expect(lose).toContainText("+14.3 min");
       await expect(lose).toContainText("73 more");
-      await expect(await open("Make up the most")).toContainText("−20.2 min");
+      await expect(await open("Largest time gain")).toContainText("−20.2 min");
       await expect(page.getByText(/Mean change of the delay per trip/)).toBeVisible();
       await expect(page.getByText(/14,211 sections with at least 500 trips/)).toBeVisible();
       await page.getByRole("button", { name: "Records" }).click();

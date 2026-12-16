@@ -775,7 +775,7 @@ test("an unknown line is a state with the way back to the rankings", async ({ pa
     () => NOT_FOUND,
   );
   await page.goto("/linie/Gibt-es-nicht");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diese Linie kennen wir nicht");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Linie nicht gefunden");
   const back = page.getByRole("link", { name: "Zu den Rankings" });
   await expect(back).toHaveAttribute("href", "/muster/rankings?typ=linien");
   expect(queryOf(requests.find((u) => u.pathname === "/linie"))).toEqual({
