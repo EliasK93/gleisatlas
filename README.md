@@ -13,7 +13,7 @@ Built with Claude Code using test-driven development, planned milestones and rev
 </tr>
 <tr>
 <td align="center" valign="top" width="50%"><p><b>Map for a range of days</b></p><img src="docs/images/period.png" width="100%" alt="Map with two date fields set to 10 to 31 October 2026"><br>Any range of days up to the last complete one, set with two date fields, here 10th to 31st October 2026.</td>
-<td align="center" valign="top" width="50%"><p><b>Live situation</b></p><img src="docs/images/lage.png" width="100%" alt="Map of the large stations with a card per federal state showing its deviation from the usual"><br>One day against the usual for that weekday: a card for each of the 16 federal states and one for Germany.</td>
+<td align="center" valign="top" width="50%"><p><b>Live situation</b></p><img src="docs/images/lage.png" width="100%" alt="Map of the large stations with a card per federal state showing its deviation from the usual"><br>One day compared with the usual value for that weekday: a card for each of the 16 federal states and one for Germany.</td>
 </tr>
 <tr>
 <td align="center" valign="top" width="50%"><p><b>A federal state</b></p><img src="docs/images/lage-state.png" width="100%" alt="Live situation zoomed to North Rhine-Westphalia with the state's card open"><br>A click on a state zooms in and opens its card, with long-distance and regional trains shown apart.</td>
@@ -25,7 +25,7 @@ Built with Claude Code using test-driven development, planned milestones and rev
 </tr>
 <tr>
 <td align="center" valign="top" width="50%"><p><b>Over time</b></p><img src="docs/images/zeitverlauf.png" width="100%" alt="Monthly punctuality and cancellation rate of the RE1"><br>Month by month for a line, here the RE1, with timetable changes marked. Network and stations also by day.</td>
-<td align="center" valign="top" width="50%"><p><b>Rankings</b></p><img src="docs/images/rankings.png" width="100%" alt="Rankings of the least and most reliable stations"><br>The least and most reliable stations, lines or sections, with a minimum sample so that chance does not win.</td>
+<td align="center" valign="top" width="50%"><p><b>Rankings</b></p><img src="docs/images/rankings.png" width="100%" alt="Rankings of the least and most reliable stations"><br>The least and most reliable stations, lines or sections, each with a minimum sample size.</td>
 </tr>
 <tr>
 <td align="center" valign="top" width="50%"><p><b>Line</b></p><img src="docs/images/line.png" width="100%" alt="Line page of the RE57 with its key figures, the route and a map of its sections"><br>One line along its route, here the RE57: each section between two stops coloured by where trains lose or make up time.</td>
