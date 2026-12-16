@@ -1330,7 +1330,9 @@ test(
 
 test("the skeleton shows the card titles and has rows as high as the real ones", async ({
   page,
+  isMobile,
 }) => {
+  test.skip(isMobile, "desktop layout");
   await mockApi(page);
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));

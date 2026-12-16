@@ -32,6 +32,8 @@ test("the selects have our chevron, not the browser's arrow, and the click lands
     await expect(select).toHaveCSS("appearance", "none");
     const chevron = select.locator("xpath=..").locator("svg");
     await expect(chevron).toHaveCount(1);
+    // On a phone the filter row scrolls sideways, and a point off the screen hits nothing.
+    await select.scrollIntoViewIfNeeded();
     const c = (await chevron.boundingBox())!;
     const landed = await select.evaluate((el, p) => el === document.elementFromPoint(p.x, p.y), {
       x: c.x + c.width / 2,
