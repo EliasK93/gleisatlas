@@ -6,7 +6,7 @@ The page of one line (`/linie/<id>`): its route with the four statistics per sta
 
 ## 2 Spec
 
-**Route and keys.** `/linie/<id>`, the id in the path (`RE57:08000037`, percent-encoded). The keys are `k`, `von`, `bis`, `richtung`, `abschnitt` and `tag` ([app-shell.md](app-shell.md) §2). Every other key (`g`, `bhf`, `land`, `linie`, `z`) is dropped from the URL once, an invalid or default `richtung`, an `abschnitt` that is no section of the shown direction and a `tag` that is the default or outside the Bildfahrplan's window too, so a shared link carries only what the page shows. The cleaning keeps the URL's hash. Days in `von` and `bis` round outward to months. An unknown id is a state of the page, not an error: the heading "Diese Linie kennen wir nicht" and a link to the Rankings of lines. A failed request shows the error banner with a retry.
+**Route and keys.** `/linie/<id>`, the id in the path (`RE57:08000037`, percent-encoded). The keys are `k`, `von`, `bis`, `richtung`, `abschnitt` and `tag` ([app-shell.md](app-shell.md) §2). Every other key (`g`, `bhf`, `land`, `linie`, `z`) is dropped from the URL once, an invalid or default `richtung`, an `abschnitt` that is no section of the shown direction and a `tag` that is the default or outside the Bildfahrplan's window too, so a shared link carries only what the page shows. The cleaning keeps the URL's hash. Days in `von` and `bis` round outward to months. An unknown id is a state of the page, not an error: the heading "Linie nicht gefunden" and a link to the Rankings of lines. A failed request shows the error banner with a retry.
 
 **Page.** From top to bottom:
 

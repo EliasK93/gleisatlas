@@ -86,7 +86,7 @@ Grid: 12 columns, content width max. 1200 px (map full-bleed), gutter 24 px desk
 Header: breadcrumb `Karte › Köln Hbf`, title, identifier (EVA no.) + federal state, actions *Teilen* · *Verbindung ab hier planen* · *Umstiege hier prüfen*.
 Below:
 1. **Metric row** (4 tiles): punctuality · median · P90 · **cancellations (separate, grey)**. Each tile: large value, everyday sentence, footer `n = 48 210 Halte · Nov 25 – Sep 26`.
-2. **"So verteilen sich die Ankünfte"** – histogram of the delay (0–1, 1–3, 3–6, 6–10, 10–20, 20–30, > 30 min) plus a *separate* grey bar "ausgefallen" on the right, set apart by a gap.
+2. **"Verteilung der Ankünfte nach Verspätung"** – histogram of the delay (0–1, 1–3, 3–6, 6–10, 10–20, 20–30, > 30 min) plus a *separate* grey bar "ausgefallen" on the right, set apart by a gap.
 3. Two columns: **weekday × hour** (mini heatmap, link to the large one) | **by train category** (horizontal bars per category with n).
 4. **Lines at this station** – sortable table, worst first, with mini bars.
 5. **Time series** (12-month sparkline).
@@ -188,7 +188,7 @@ The accent is deliberately **indigo** – it does not sit on the reliability sca
 | **Station autocomplete** | Name **bold**, below it place/state + identifier; same-name entries get the note "2 Einträge mit diesem Namen" | Command |
 | **Arrival band** | see 4.1 | custom SVG component |
 | **Quantile dot plot** | 20 dots = 20 typical trips, stacked on the time axis; cancellations as ✕ dots separately on the right | custom SVG |
-| **Data-basis note** | ◌ icon + "Wenig Daten (n = 9) – Werte schwanken stark" | Alert (subtle) |
+| **Data-basis note** | ◌ icon + "Wenig Daten (n = 9), Werte schwanken stark" | Alert (subtle) |
 | **Insight sentence** | automatically generated one-sentence summary in a typographic style without emoji (bold highlighted number) | – |
 | **Mini bar** | Inline bar in tables | – |
 | **Bottom sheet** (mobile) | Panel with handle, 3 snap levels | Drawer (vaul) |
@@ -249,7 +249,7 @@ One horizontal track per connection on a **time axis shared by all results** (e.
 | **Empty** | Illustration-free, friendly card: icon, sentence, concrete action. E.g. "Keine Verbindung mit höchstens 1 Umstieg im Zeitfenster. → *Zeitfenster um 1 h erweitern* · *Umstiege erlauben*". |
 | **Little data** | Content is shown, but with the data-basis note (see 6.3). |
 | **Error** | Inline banner in the affected area (not the whole page): "Daten konnten nicht geladen werden." + *Erneut versuchen*; filters are kept. |
-| **Unknown station (URL)** | "Diesen Bahnhof kennen wir nicht" + search. |
+| **Unknown station (URL)** | "Bahnhof nicht gefunden" + search. |
 
 ---
 

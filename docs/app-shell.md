@@ -69,7 +69,7 @@ Unknown or invalid values fall back to the default and are removed from the URL 
 - Header with breadcrumb, h1, lead text and "Teilen" (copies the URL, toast "Link kopiert").
 - Metric switch: Pünktlichkeit, Typische Verspätung, Schlechteste 10 %, Ausfälle, with a line under it that explains the selected metric. Meta line "n = … Halte · period".
 - 7 × 24 grid. The cells carry colour only, and the value is in the tooltip and the table mode. Cells with fewer than 15 counted stops are hatched and show no value; below 50 the value gets a "~". A cell whose stops were all cancelled shows ✕ on the cancellation colour. The "Ø Tag" column comes from the API's `tage`.
-- Five-class legend per metric, tooltip on hover or tap, "Als Tabelle anzeigen", and the card "Auf einen Blick" with the worst and best slot and a count of thin cells.
+- Five-class legend per metric, tooltip on hover or tap, "Als Tabelle anzeigen", and the card "Zusammenfassung" with the worst and best slot and a count of thin cells.
 - States: skeleton grid while loading (after 5 s with the hint that the server is starting and the elapsed seconds, as on every page's skeleton; re-check: the "after 5 seconds" test in each page spec), empty state with "Filter zurücksetzen", error banner with "Erneut versuchen" that keeps the filters.
 - Class limits, unchanged from the mockup: punctuality 90/80/70/60 %; median 1/2/4/7 min; P90 5/8/12/18 min; cancellations 1/2/3.5/5 % on their own scale.
 
@@ -102,7 +102,7 @@ Unknown or invalid values fall back to the default and are removed from the URL 
 - On each pattern page a "Muster" segmented switch Heatmap · Rankings · Zeitverlauf sits above the heading and keeps the query string. Its first label is the short "Heatmap" because the sidebar label does not fit at 375 px.
 - Filter chips scroll sideways; the metric switch is one sideways-scrolling row.
 - The heatmap is transposed to 24 hour rows × 7 weekday columns, with a "Ø" row for the weekday totals. The page never scrolls sideways.
-- From 1024 px the heatmap and "Auf einen Blick" sit side by side.
+- From 1024 px the heatmap and "Zusammenfassung" sit side by side.
 
 **API used by the shell**
 
@@ -203,6 +203,6 @@ Unknown or invalid values fall back to the default and are removed from the URL 
 - The time series compares no second series (see [patterns.md](patterns.md) §8).
 - The station search has no debounce; see [map.md](map.md) §8.
 - Teilen gives no feedback when the browser denies the clipboard (`shortcut:` in `ShareButton`).
-- An unknown station in `bhf` on the heatmap shows the generic empty state, not "Diesen Bahnhof kennen wir nicht" with a search (design.md §7); the station page has that state (see [map.md](map.md)).
+- An unknown station in `bhf` on the heatmap shows the generic empty state, not "Bahnhof nicht gefunden" with a search (design.md §7); the station page has that state (see [map.md](map.md)).
 - The sidebar has no collapse to a rail.
 - The station popover is positioned with CSS anchor positioning, with the centred default as fallback (see Platform checks).
