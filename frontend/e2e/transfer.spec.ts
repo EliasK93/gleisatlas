@@ -275,6 +275,8 @@ test(
     expect(share.y).toBeLessThanOrEqual(title.y + 2);
     expect(share.y + share.height).toBeGreaterThan(title.y);
     expect(share.x).toBeGreaterThan(title.x + title.width / 2);
+    // A long lead beside it must not squeeze the tap area.
+    expect(share.width).toBeGreaterThanOrEqual(44);
   },
 );
 

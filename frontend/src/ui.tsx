@@ -608,7 +608,7 @@ export function ShareButton() {
     <>
       <button
         type="button"
-        className="btn max-md:size-11 max-md:justify-center max-md:px-0"
+        className="btn shrink-0 max-md:size-11 max-md:justify-center max-md:px-0"
         onClick={() =>
           navigator.clipboard.writeText(location.href).then(
             () => {
