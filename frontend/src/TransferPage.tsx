@@ -157,8 +157,8 @@ export default function TransferPage() {
 
   return (
     <Page>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
           <div className="mb-1.5 text-[13px] text-text-3">{t("nav.plan")}</div>
           <PageTitle>{t("nav.transfer")}</PageTitle>
           <p className="mt-1 text-text-2">{t("transfer.lead")}</p>

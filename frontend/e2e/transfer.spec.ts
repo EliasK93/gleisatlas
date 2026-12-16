@@ -264,6 +264,20 @@ test.describe("desktop", () => {
   });
 });
 
+test(
+  "Teilen stands beside the title, not on a row of its own",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await mockPlanner(page);
+    await page.goto("/umstieg");
+    const title = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+    const share = (await page.getByRole("button", { name: "Teilen" }).boundingBox())!;
+    expect(share.y).toBeLessThanOrEqual(title.y + 2);
+    expect(share.y + share.height).toBeGreaterThan(title.y);
+    expect(share.x).toBeGreaterThan(title.x + title.width / 2);
+  },
+);
+
 test.describe("phone", { tag: "@phone" }, () => {
   test.skip(({ isMobile }) => !isMobile, "mobile layout");
   test.use({ viewport: { width: 375, height: 812 } });
