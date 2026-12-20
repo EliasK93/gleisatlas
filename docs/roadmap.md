@@ -129,6 +129,21 @@ A review of nine pages with [unslop](https://github.com/heydamir/unslop) in its 
 - [x] One type scale, weights 400/500/600 and the 4 px grid; ESLint fails on anything off the scale (re-check: `npm --prefix frontend run lint`; the scale in [design.md](design.md) §3.2)
 - [x] The heatmap carries colour only, with the value in the tooltip and the table (re-check: `frontend/e2e/heatmap.spec.ts`, "no cell prints a value on any metric: only the cross of an all-cancelled cell is visible text")
 
+## Own server
+The site moves from Azure to one Hetzner server under `gleisatlas.de` that updates its own data; Azure serves it until the switch-over. Details, runbooks and the load-test table are in [server.md](server.md); the Azure deployment stays as the reference until its teardown.
+- [ ] The data update peaks at 1.5 GB or less, so it runs next to the API on 4 GB, and the image gets the `pipeline` dependency group (built on another branch; re-check: the container runs with `--memory 1500m --memory-swap 1500m` in [pipeline.md](pipeline.md) §5 and §6)
+- [ ] A failed GTFS quality check keeps the previous plan tables, so a broken feed does not go live on the server (planned in `pipeline/gtfs.py` after the data update item; re-check: the changed test that replaces `test_a_share_below_its_threshold_exits_non_zero_after_everything_is_written`, and a run where the check fails and the previous tables stay)
+- [x] The API runs at most two planner searches at once and warms up with `WARM_UP=1` (re-check: `uv run pytest -q tests/api/test_planner_cap.py tests/api/test_warmup.py`)
+- [x] The server's files and the deploy script: compose services with memory limits, Caddy, the jobs with their lock, the systemd timers, `setup.sh`, `scripts/server.py deploy|rollback|data` (re-check: `uv run pytest -q tests/scripts/test_server.py`; the files were checked in containers, not on a server)
+- [x] CI builds the API image for amd64 and arm64 (re-check: `.github/workflows/gate.yml`, job `image`; the arm64 build is a platform check in [server.md](server.md) §6)
+- [x] The privacy page names the host and the e-mail forwarding, and says the web server stores no IP (re-check: `frontend/e2e/legal.spec.ts`, "the privacy page names the hosting provider and the e-mail forwarding")
+- [x] `scripts/load_test.py` times 2, 5 and 10 planner searches at once (re-check: `uv run pytest -q tests/scripts/test_load_test.py`; the figures go into [server.md](server.md) §5)
+- [ ] The whole server in Docker on the PC (2 vCPU, 4 GB, 2 GB swap) passes the load test during a nightly-style run, the go or no-go for the 4 GB (re-check: the figures in [server.md](server.md) §5)
+- [ ] The server is set up, filled with data and deployed, and answers before DNS points at it (re-check: [server.md](server.md) §4 and §6)
+- [ ] DNS points at the server, the first nightly run passed, the load test is run and the monitoring is green for 24 hours (re-check: [server.md](server.md) §5 and §6)
+- [ ] A rollback and back, and the recovery runbook on a second server (re-check: [server.md](server.md) §6)
+- [ ] Three successful nights on the server, then `uv run python scripts/azure.py teardown`, the Azure wildcard out of the CSP and `deployment.md` marked torn down (re-check: [server.md](server.md) §4 "The end of Azure")
+
 ## Next, in order
 Each step gets its own plan and its own section here once it starts.
 1. [x] A docs-only fast path in the gate (section "Gate fast path")
@@ -143,6 +158,7 @@ Each step gets its own plan and its own section here once it starts.
 5. [x] The image registry on GitHub Container Registry instead of Azure Container Registry, checked with one test deploy together with the larger data (re-check: the GHCR, deploy and memory checks in [deployment.md](deployment.md) §6; the cold start, the collector and the cost checks there are still open)
 6. [x] The quality audit's fixes, tested and committed (section "Quality audit")
 7. [ ] The planner, M9+ below (the replay engine, the planner and transfer UI and their rework are built; the thorough quality check and the platform checks in [planner.md](planner.md) §5 and §6 are left)
+8. [ ] The own server (section "Own server")
 
 ## M9+ Planner (v1.0)
 - [x] Connection-source spike (ADR) (re-check: [adr/0003-connection-source.md](adr/0003-connection-source.md) is accepted; the planner's doc is [planner.md](planner.md))
@@ -168,7 +184,6 @@ Not planned yet; further ideas and details in SPEC 3.1 and 3.4.
 - A comparison with the official DB punctuality figures.
 - A passenger-rights calculator: how often a station, line or connection reaches 60 or 120 minutes.
 - Lines that cross the border marked as "section in Germany".
-- Later, if the Azure deployment stops being nearly free: the stable run on one VPS (the API image, the static frontend with the CSP and TLS, the data on disk, the collector's cron and key), with Azure kept for tests and temporary deploys.
 - Trim the API's memory so it fits 0.5 vCPU / 1 GiB again. The largest steps are a cold `/karte`, `/rankings?typ=bahnhoefe` and `/rankings/rekorde?art=takt`; measured locally, the peak working set was 1136 MiB with all caches warm.
 - TypeScript 7 once typescript-eslint and openapi-typescript support it: typescript-eslint 8.72 accepts TypeScript below 6.1 and openapi-typescript 7.13 only 5.x. The gain is small, since the typecheck runs beside pytest and takes about 15 s of the gate.
 - If the gate is still too slow: e2e first in CI on throwaway branches, with Playwright sharding. Deferred because every run and commit on such a branch stays public.
