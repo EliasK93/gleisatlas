@@ -40,9 +40,10 @@ export const IMPRESSUM = {
   email: "impressum@example.org",
 };
 
-// Routed by path, so a set VITE_API_URL can never send a test to a real server.
+// Routed by path, so a set VITE_API_URL can never send a test to a real server. The optional
+// /api prefix is the production build's same-origin API.
 const API_PATH =
-  /^\/(heatmap|datenstand|stationen|suche|karte|tageskarte|rankings|zeitverlauf|tagesverlauf|linie|verbindungen|umstiegszeit)(?:\/([^/]+)(\/statistik|\/linien)?)?$/;
+  /^(?:\/api)?\/(heatmap|datenstand|stationen|suche|karte|tageskarte|rankings|zeitverlauf|tagesverlauf|linie|verbindungen|umstiegszeit)(?:\/([^/]+)(\/statistik|\/linien)?)?$/;
 const CORS = { "access-control-allow-origin": "*" };
 
 /** Stand in for the OpenFreeMap styles (light and dark), so map tests never touch the network.

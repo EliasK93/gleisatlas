@@ -525,10 +525,10 @@ export const de = {
     "Verantwortlich für diese Website ist der im {impressum} genannte Anbieter.",
   "legal.p.hosting.title": "Hosting",
   "legal.p.hosting.text":
-    "Die Schnittstelle (API) und die Daten laufen bei Microsoft Azure in der Region Sweden Central (Schweden). Die Dateien der Website (Azure Static Web Apps) liefert Microsoft nach eigener Angabe von weltweit verteilten Standorten aus. Microsoft verarbeitet Daten im Auftrag (Auftragsverarbeitung nach Art. 28 DSGVO).",
+    "Die Website und die Schnittstelle (API) laufen auf einem Server der Hetzner Online GmbH in Falkenstein (Deutschland). Hetzner verarbeitet Daten im Auftrag (Auftragsverarbeitung nach Art. 28 DSGVO).",
   "legal.p.logs.title": "Server-Protokolle",
   "legal.p.logs.text":
-    "Für die Auslieferung der Website und der API verarbeitet Azure die IP-Adresse der Besuchenden. Die Anwendung selbst protokolliert je Anfrage Methode, Pfad mit Abfrageparametern (dazu kann ein eingegebener Suchbegriff gehören), Status, Dauer und eine zufällige Anfragenummer, ohne IP-Adresse, und bewahrt dies 30 Tage für Betrieb und Fehleranalyse auf. Rechtsgrundlage ist Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse an einem sicheren und stabilen Betrieb).",
+    "Für die Auslieferung der Website und der API verarbeitet der Server die IP-Adresse der Besuchenden. Der Webserver schreibt kein Zugriffsprotokoll und speichert die IP-Adresse nicht. Die Anwendung selbst protokolliert je Anfrage Methode, Pfad mit Abfrageparametern (dazu kann ein eingegebener Suchbegriff gehören), Status, Dauer und eine zufällige Anfragenummer, ohne IP-Adresse, und bewahrt dies 30 Tage für Betrieb und Fehleranalyse auf. Rechtsgrundlage ist Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse an einem sicheren und stabilen Betrieb).",
   "legal.p.map.title": "Karte",
   "legal.p.map.link": "Datenschutzerklärung von OpenFreeMap",
   "legal.p.map.text":
@@ -536,6 +536,9 @@ export const de = {
   "legal.p.storage.title": "Lokaler Speicher",
   "legal.p.storage.text":
     "Die gewählte Darstellung und die Sprache liegen im localStorage des Browsers und verlassen das Gerät nicht. Es gibt keine Cookies, kein Tracking und keine Reichweitenmessung. Die Schrift der Oberfläche ist eingebunden, ein externer Schriftendienst wird dafür nicht genutzt.",
+  "legal.p.contact.title": "Kontakt",
+  "legal.p.contact.text":
+    "E-Mails an die im Impressum genannte Adresse leitet der Domain-Registrar INWX an das Postfach des Betreibers bei einem E-Mail-Anbieter weiter, der im Auftrag des Betreibers arbeitet. Dieser Anbieter kann E-Mails auch außerhalb der EU verarbeiten, dann auf Grundlage eines Angemessenheitsbeschlusses der EU-Kommission oder von Standardvertragsklauseln (Art. 45, 46 DSGVO). Eine Kopie der Garantien ist beim Verantwortlichen erhältlich. Verarbeitet werden die Absenderadresse, der Inhalt und der Zeitpunkt der E-Mail, um die Anfrage zu beantworten. Rechtsgrundlage ist Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse an der Beantwortung von Anfragen). Die E-Mail wird gelöscht, sobald die Anfrage erledigt ist, sofern keine gesetzliche Aufbewahrungspflicht besteht.",
   "legal.p.rights.title": "Rechte betroffener Personen",
   "legal.p.rights.text":
     "Es bestehen die Rechte auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung, Widerspruch und Datenübertragbarkeit (Art. 15 bis 21 DSGVO) sowie das Recht auf Beschwerde bei einer Datenschutz-Aufsichtsbehörde (Art. 77 DSGVO).",

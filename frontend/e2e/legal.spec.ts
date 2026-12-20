@@ -68,7 +68,7 @@ test("the Impressum shows the provider from the build environment", async ({ pag
 test("the privacy page names the controller and the map provider", async ({ page }) => {
   await page.goto("/datenschutz");
   const main = page.getByRole("main");
-  await expect(main.getByRole("heading", { level: 2 })).toHaveCount(6);
+  await expect(main.getByRole("heading", { level: 2 })).toHaveCount(7);
   await expect(main.getByRole("link", { name: "Impressum" })).toHaveAttribute("href", "/impressum");
   await expect(main.getByRole("link", { name: "OpenFreeMap", exact: true })).toHaveAttribute(
     "href",
@@ -82,6 +82,15 @@ test("the privacy page names the controller and the map provider", async ({ page
   ).toHaveAttribute("href", "https://openfreemap.org/privacy/");
 });
 
+test("the privacy page names the hosting provider and the e-mail forwarding", async ({ page }) => {
+  await page.goto("/datenschutz");
+  const main = page.getByRole("main");
+  await expect(main).toContainText("Hetzner");
+  await expect(main).toContainText("Falkenstein");
+  await expect(main).toContainText("INWX");
+  await expect(main).not.toContainText("Azure");
+});
+
 test.describe("English browser", () => {
   test.use({ locale: "en-US" });
 
@@ -93,6 +102,9 @@ test.describe("English browser", () => {
     await expect(h1(page)).toHaveText("Privacy");
     const main = page.getByRole("main");
     await expect(main).toContainText("OpenFreeMap");
+    await expect(main).toContainText("Hetzner");
+    await expect(main).toContainText("INWX");
+    await expect(main).not.toContainText("Azure");
     await expect(main).toContainText("Hyperknot");
     await expect(main).toContainText("Cloudflare");
     await expect(main.getByRole("link", { name: "OpenFreeMap's privacy policy" })).toHaveAttribute(
