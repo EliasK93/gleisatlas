@@ -1,0 +1,59 @@
+# The site and the API under one origin (docs/server.md). TAG comes from the release's .env through
+# compose.yaml; headers.caddy is written by `scripts/server.py deploy` from
+# frontend/public/staticwebapp.config.json, so the security headers have one source.
+{
+	servers {
+		protocols h1 h2 # no HTTP/3: the firewall opens 443 for TCP only
+	}
+	# No site has a `log` directive, so there is no access log. What is left (errors, certificates)
+	# goes through this filter, so no visitor's IP address reaches the journal.
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			request>remote_ip delete
+			request>client_ip delete
+			request>headers>X-Forwarded-For delete
+			request>headers>X-Real-Ip delete
+			request>headers>Forwarded delete
+		}
+	}
+}
+
+gleisatlas.de {
+	import headers.caddy
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy api:8000 {
+			lb_try_duration 30s # waits over an API restart instead of answering 502
+		}
+	}
+
+	handle {
+		root * /srv/releases/{$TAG}/site
+		@asset {
+			path /assets/*
+			file
+		}
+		header @asset Cache-Control "public, max-age=31536000, immutable" # a 404 is not kept
+		# index.html and the rest are revalidated, so after a deploy no browser keeps an old index
+		# that points at assets the new release no longer has
+		@other not {
+			path /assets/*
+			file
+		}
+		header @other Cache-Control "no-cache"
+		# the single-page app's routes get index.html; a missing asset stays a 404
+		@spa {
+			not path /assets/* /*.svg
+			not file
+		}
+		rewrite @spa /index.html
+		file_server
+	}
+}
+
+www.gleisatlas.de {
+	redir https://gleisatlas.de{uri} 308
+}

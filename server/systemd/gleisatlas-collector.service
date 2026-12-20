@@ -1,0 +1,12 @@
+[Unit]
+Description=Gleisatlas collector (docs/server.md)
+Wants=docker.service
+After=docker.service
+# skipped, not failed, until the first deploy
+ConditionPathExists=/srv/gleisatlas/current/job.sh
+
+[Service]
+Type=oneshot
+User=gleisatlas
+ExecStart=/bin/bash /srv/gleisatlas/current/job.sh collector
+TimeoutStartSec=14min
