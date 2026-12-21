@@ -696,6 +696,8 @@ test("the map's attribution starts collapsed and opens from its button", async (
 });
 
 test("leaving the page while the map resizes raises no error", async ({ page }) => {
+  // eight page loads with a WebGL map took over 30 s under the full suite's load
+  test.slow();
   await mockApi(page);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
