@@ -16,7 +16,7 @@ dev = [
     "pyright>=1.1.414",
     "pytest-xdist>=3.8.0",
 ]
-pipeline = ["huggingface-hub"]  # the data download only; the API image skips it
+pipeline = ["huggingface-hub"]  # the data download of pipeline.update, also in the image
 
 [tool.uv]
 default-groups = ["dev", "pipeline"]
