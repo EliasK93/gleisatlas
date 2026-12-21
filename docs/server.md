@@ -135,7 +135,7 @@ Prerequisites, each by the operator (an account or a payment, so not scripted):
 1. An SSH key on the PC. **Cost:** none. `ssh-keygen -t ed25519 -f ~/.ssh/gleisatlas -C gleisatlas`.
 2. The Hetzner account with the data processing agreement concluded.
 3. The server, with the settings in §2, the Cloud Firewall `gleisatlas` attached, the SSH key added and backups off. **Cost:** billed hourly from creation until the server is deleted in the Hetzner Console. Powering it off does not stop the bill.
-4. The domain `gleisatlas.de` at INWX, which is also the DNS host. **Cost:** INWX's yearly fee, until the domain is cancelled. Mail to the contact address of the Impressum is forwarded there, and the forwarding is tested. MX, SPF and DKIM stay as INWX sets them.
+4. The domain `gleisatlas.de` registered at INWX, with its nameservers moved to Cloudflare (Free plan), which is the DNS host. **Cost:** INWX's yearly fee, until the domain is cancelled; Cloudflare's Free plan costs nothing. Cloudflare Email Routing forwards mail to the contact address of the Impressum, and the forwarding is tested. The MX, SPF and DKIM records Email Routing creates stay as they are. Cloudflare's data processing addendum covers the forwarding (Cloudflare, Inc. as processor, the privacy page's Kontakt section).
 5. The healthchecks.io account with the three checks of the Monitoring table.
 6. The Impressum values in `frontend/.env.production.local` or the environment (`VITE_IMPRESSUM_NAME`, `_STREET`, `_CITY`, `_EMAIL`), which `deploy` requires.
 7. Two entries in `~/.ssh/config` on the PC keep the address out of every command. `<IPv4>` is the server's address.
@@ -237,7 +237,7 @@ curl -I --resolve gleisatlas.de:80:<IPv4> http://gleisatlas.de/   # curl.exe in 
 
 ### DNS and the first nightly run
 
-1. At the DNS host (INWX): A and AAAA records for `gleisatlas.de` and `www.gleisatlas.de` to the server, TTL 300. With a proxying DNS host the record would be "DNS only", since Caddy fetches the certificates itself.
+1. At Cloudflare: A and AAAA records for `gleisatlas.de` and `www.gleisatlas.de` to the server, TTL 300, each set to "DNS only" (grey cloud). Caddy fetches the certificates itself, and the site's traffic does not pass through Cloudflare. The MX, SPF and DKIM records of Email Routing are left alone.
 2. Caddy gets the certificates on the first HTTPS request. Check `curl -I https://gleisatlas.de` (CSP and HSTS) and `curl -I https://www.gleisatlas.de` (308); in Windows PowerShell write `curl.exe`.
 3. Set `HC_SITE` in the env file.
 4. Both collectors (Azure and the server) run for a while on the same DB key: about 22 requests a minute together, under the 60 of the plan.
