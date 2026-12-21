@@ -45,6 +45,11 @@ services:
 
   update:
     <<: *job
+    environment:
+      HOME: /tmp
+      # Polars' jemalloc hands freed memory back at once instead of keeping it between raw days:
+      # a long catch-up peaks at 1.32 GB instead of 1.52 GB
+      _RJEM_MALLOC_CONF: "dirty_decay_ms:0,muzzy_decay_ms:0"
     command: python -m pipeline.update
 
   caddy:
