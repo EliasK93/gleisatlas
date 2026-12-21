@@ -36,7 +36,7 @@ from scripts.azure import (  # noqa: E402
 
 SRV = "/srv/gleisatlas"
 RELEASE_FILES = ("compose.yaml", "Caddyfile", "job.sh")  # from server/
-IMPRESSUM = tuple(f"VITE_IMPRESSUM_{k}" for k in ("NAME", "STREET", "CITY", "EMAIL"))
+IMPRESSUM = ("VITE_IMPRESSUM_EMAIL",)  # the address may follow: the page then says so
 DATA_DIRS = ("months", "days", "live")  # with the top-level files; raw/ and the rest stay here
 KEEP = 3  # releases and API images on the server
 DEPLOY_STEPS = 5
@@ -86,7 +86,8 @@ def image_platforms(image: str, tag: str) -> set[str]:
 
 
 def missing_impressum(environ: dict[str, str], env_file: str) -> list[str]:
-    """The Impressum keys set neither in the environment nor in frontend/.env.production.local."""
+    """The required Impressum keys set neither in the environment nor in
+    frontend/.env.production.local."""
     in_file = dict(
         line.split("=", 1) for line in env_file.splitlines() if "=" in line and line[:1] != "#"
     )

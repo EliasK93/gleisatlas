@@ -67,11 +67,11 @@ def test_a_single_platform_manifest_has_no_platforms():
     assert platforms({"config": {}, "layers": []}) == set()
 
 
-def test_missing_impressum_takes_the_environment_or_the_env_file():
-    text = "# comment\nVITE_IMPRESSUM_NAME=A\nVITE_IMPRESSUM_STREET=\nVITE_IMPRESSUM_CITY=C\n"
-    env = {"VITE_IMPRESSUM_STREET": "S"}
-    assert missing_impressum(env, text) == ["VITE_IMPRESSUM_EMAIL"]
-    assert missing_impressum({}, "") == list(server.IMPRESSUM)
+def test_missing_impressum_needs_only_the_e_mail_from_the_environment_or_the_env_file():
+    text = "# comment\nVITE_IMPRESSUM_NAME=A\nVITE_IMPRESSUM_EMAIL=\n"
+    assert missing_impressum({}, text) == ["VITE_IMPRESSUM_EMAIL"]
+    assert missing_impressum({"VITE_IMPRESSUM_EMAIL": "e"}, text) == []
+    assert missing_impressum({}, "VITE_IMPRESSUM_EMAIL=e\n") == []  # the address may follow
 
 
 def test_data_files_are_the_top_level_files_and_the_job_folders_without_temporary_files(
