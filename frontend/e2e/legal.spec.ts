@@ -17,52 +17,60 @@ test(
     await page.getByRole("link", { name: "Impressum" }).click();
     await expect(page).toHaveURL(/\/impressum$/);
     await expect(h1(page)).toHaveText("Impressum");
-    await page.getByRole("contentinfo").getByRole("link", { name: "Datenschutz" }).click();
+    if (isMobile) await page.getByRole("link", { name: "Mehr" }).click();
+    await page.getByRole("link", { name: "Datenschutz", exact: true }).click();
     await expect(page).toHaveURL(/\/datenschutz$/);
     await expect(h1(page)).toHaveText("Datenschutz");
   },
 );
 
-test("a page with a footer links to both in the footer", async ({ page }) => {
+test("the footer has no legal links, the sidebar has all three in one line", async ({ page }) => {
   await page.goto("/muster/heatmap");
-  const footer = page.getByRole("contentinfo");
-  await expect(footer.getByRole("link", { name: "Impressum" })).toHaveAttribute(
-    "href",
-    "/impressum",
-  );
-  await footer.getByRole("link", { name: "Datenschutz" }).click();
-  await expect(page).toHaveURL(/\/datenschutz$/);
+  await expect(page.getByRole("contentinfo").getByRole("link")).toHaveText([
+    "piebro/deutsche-bahn-data",
+    "CC BY 4.0",
+  ]);
+  const links = page.getByTestId("legal-links").getByRole("link");
+  await expect(links).toHaveText(["Quellcode", "Datenschutz", "Impressum"]);
+  await expect(links.nth(2)).toHaveAttribute("href", "/impressum");
+  const tops = await links.evaluateAll((all) => all.map((a) => a.getBoundingClientRect().top));
+  expect(new Set(tops).size).toBe(1);
 });
 
-test("the footer links to the source code, which carries the licences", async ({ page }) => {
+test("the sidebar links to the source code, which carries the licences", async ({ page }) => {
   await page.goto("/muster/heatmap");
   await expect(
-    page.getByRole("contentinfo").getByRole("link", { name: "Quellcode" }),
+    page.getByTestId("legal-links").getByRole("link", { name: "Quellcode" }),
   ).toHaveAttribute("href", "https://github.com/EliasK93/gleisatlas");
 });
 
 test("the legal links keep the filters in the query string", async ({ page }) => {
   await page.goto("/muster/heatmap?g=fern");
-  const footer = page.getByRole("contentinfo");
-  await expect(footer.getByRole("link", { name: "Impressum" })).toHaveAttribute(
+  const legal = page.getByTestId("legal-links");
+  await expect(legal.getByRole("link", { name: "Impressum" })).toHaveAttribute(
     "href",
     "/impressum?g=fern",
   );
-  await footer.getByRole("link", { name: "Datenschutz" }).click();
+  await legal.getByRole("link", { name: "Datenschutz" }).click();
   await expect(page).toHaveURL(/\/datenschutz\?g=fern$/);
   await page.getByRole("main").getByRole("link", { name: "Impressum" }).click();
   await expect(page).toHaveURL(/\/impressum\?g=fern$/);
 });
 
-test("the Impressum shows the provider from the build environment", async ({ page }) => {
-  await page.goto("/impressum");
+test("the Impressum shows the provider, then Kontakt and Datenschutz", async ({ page }) => {
+  await page.goto("/impressum?g=fern");
   const main = page.getByRole("main");
-  for (const line of [IMPRESSUM.name, IMPRESSUM.street, IMPRESSUM.city])
-    await expect(main).toContainText(line);
+  await expect(main.locator("address")).toHaveText(
+    `${IMPRESSUM.name}${IMPRESSUM.street}${IMPRESSUM.city}`,
+  );
+  await expect(main.getByRole("heading", { level: 2 })).toHaveText(["Kontakt", "Datenschutz"]);
   await expect(main.getByRole("link", { name: IMPRESSUM.email })).toHaveAttribute(
     "href",
     `mailto:${IMPRESSUM.email}`,
   );
+  await expect(main).toContainText("Hinweise zum Datenschutz stehen in der Datenschutzerklärung.");
+  await main.getByRole("link", { name: "Datenschutzerklärung" }).click();
+  await expect(page).toHaveURL(/\/datenschutz\?g=fern$/);
 });
 
 test("the privacy page names the controller and the map provider", async ({ page }) => {
@@ -99,7 +107,7 @@ test.describe("English browser", () => {
     await page.goto("/impressum");
     await expect(h1(page)).toHaveText("Legal notice");
     await expect(page.getByRole("main")).toContainText(IMPRESSUM.name);
-    await page.getByRole("contentinfo").getByRole("link", { name: "Privacy" }).click();
+    await page.getByTestId("legal-links").getByRole("link", { name: "Privacy" }).click();
     await expect(h1(page)).toHaveText("Privacy");
     const main = page.getByRole("main");
     await expect(main).toContainText("OpenFreeMap");

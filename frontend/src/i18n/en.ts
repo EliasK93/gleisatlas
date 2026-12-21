@@ -503,9 +503,9 @@ export const en: Record<keyof typeof de, string> = {
   "state.retry": "Try again",
 
   "legal.impressum": "Legal notice",
-  "legal.impressum.lead": "Provider information under § 5 DDG",
+  "legal.impressum.privacy": "Information on data protection is in the {privacy}.",
+  "legal.impressum.privacyLink": "privacy policy",
   "legal.impressum.email": "E-mail",
-  "legal.impressum.pending": "Details to follow.",
   "legal.privacy": "Privacy",
   "legal.source": "Source code",
   "legal.notDb": "Not a Deutsche Bahn service.",

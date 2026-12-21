@@ -513,9 +513,9 @@ export const de = {
   "state.retry": "Erneut versuchen",
 
   "legal.impressum": "Impressum",
-  "legal.impressum.lead": "Angaben nach § 5 DDG",
+  "legal.impressum.privacy": "Hinweise zum Datenschutz stehen in der {privacy}.",
+  "legal.impressum.privacyLink": "Datenschutzerklärung",
   "legal.impressum.email": "E-Mail",
-  "legal.impressum.pending": "Angaben folgen.",
   "legal.privacy": "Datenschutz",
   "legal.source": "Quellcode",
   "legal.notDb": "Kein Angebot der Deutschen Bahn.",

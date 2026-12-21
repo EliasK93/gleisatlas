@@ -70,14 +70,18 @@ test("the bundle points to the licence notices of the bundled packages", async (
 });
 
 // The e2e build has the e-mail but no address, like the deployed site until it is filled in.
-test("without the provider's address the Impressum says it follows and links the e-mail", async ({
+test("without the provider's address the Impressum shows only Kontakt and Datenschutz", async ({
   page,
 }) => {
   await mockApi(page);
   await page.goto("/impressum");
   const main = page.getByRole("main");
-  await expect(main).toContainText("Angaben folgen.");
-  await expect(main.getByRole("link")).toHaveCount(1);
+  await expect(main.locator("address")).toHaveCount(0);
+  await expect(main).toHaveText(
+    "ImpressumKontaktE-Mail: kontakt@example.orgDatenschutz" +
+      "Hinweise zum Datenschutz stehen in der Datenschutzerklärung.",
+  );
+  await expect(main.getByRole("link")).toHaveCount(2);
   await expect(main.getByRole("link", { name: "kontakt@example.org" })).toHaveAttribute(
     "href",
     "mailto:kontakt@example.org",

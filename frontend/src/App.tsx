@@ -130,7 +130,7 @@ function Shell() {
           <ThemeSwitch className="px-2.5 pt-2" />
           <LangSwitch className="px-2.5 pt-2" />
           <DataNote className="px-2.5 pt-2 text-xs text-text-3" />
-          <LegalLinks className="px-2.5 pt-2 text-xs text-text-3" />
+          <LegalLinks className="px-2.5 pt-2 text-[11px] text-text-3" />
         </div>
       </div>
 
@@ -146,7 +146,6 @@ function Shell() {
             <span>
               {tx("data.attribution", { dataset: <DatasetLink />, licence: <LicenceLink /> })}
             </span>
-            <LegalLinks />
           </footer>
         )}
       </div>
@@ -317,6 +316,8 @@ function MorePage() {
       <LangSwitch className="card mt-4" />
       {/* The footer below says "not a DB offer" on this page. */}
       <DataNote className="card mt-4 flex flex-col gap-1 text-xs text-text-3" notDb={false} />
+      {/* The phone's only way to the legal pages: the sidebar is hidden there. */}
+      <LegalLinks className="card mt-4 text-xs text-text-3 md:hidden" />
     </Page>
   );
 }
