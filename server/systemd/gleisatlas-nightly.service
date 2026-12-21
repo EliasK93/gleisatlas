@@ -1,0 +1,13 @@
+[Unit]
+Description=Gleisatlas nightly data update (docs/server.md)
+Wants=docker.service
+After=docker.service
+# skipped, not failed, until the first deploy
+ConditionPathExists=/srv/gleisatlas/current/job.sh
+
+[Service]
+Type=oneshot
+User=gleisatlas
+ExecStart=/bin/bash /srv/gleisatlas/current/job.sh nightly
+# up to 15 minutes for the lock, then the update; a run near this limit is looked at, not raised
+TimeoutStartSec=3h

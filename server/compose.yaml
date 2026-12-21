@@ -1,0 +1,74 @@
+# The services on the server (docs/server.md). `scripts/server.py deploy` uploads this file into
+# a release folder next to the Caddyfile, headers.caddy and the site, and writes the folder's .env
+# (IMAGE, TAG, APP_UID, APP_GID; not UID/GID, which bash sets for itself).
+name: gleisatlas
+
+x-app: &app
+  image: ${IMAGE:?}:${TAG:?}
+  # the owner of /srv/gleisatlas, so the jobs' files need no sudo to copy or clean up
+  user: ${APP_UID:?}:${APP_GID:?}
+  logging:
+    driver: journald # journald keeps 30 days (setup.sh), the privacy page relies on that
+
+x-job: &job
+  <<: *app
+  profiles: [jobs] # started by job.sh with `docker compose run --rm`, never by `up`
+  environment:
+    HOME: /tmp
+  volumes:
+    - /srv/gleisatlas/data:/app/data
+  # the same as the memory check of the update (docs/pipeline.md): over it the job is stopped,
+  # instead of pushing the API into swap
+  mem_limit: 1500m
+  memswap_limit: 1500m
+
+services:
+  api:
+    <<: *app
+    environment:
+      HOME: /tmp
+      POLARS_MAX_THREADS: "2"
+      WARM_UP: "1"
+      CORS_ORIGINS: https://gleisatlas.de
+    volumes:
+      - /srv/gleisatlas/data:/app/data:ro
+    ports:
+      - 127.0.0.1:8000:8000 # for the deploy's and the nightly job's checks; Caddy uses api:8000
+    mem_limit: 1800m
+    memswap_limit: 1800m
+    restart: unless-stopped
+
+  collector:
+    <<: *job
+    env_file: /srv/gleisatlas/env # the DB key; only this service gets it
+    command: python -m pipeline.live
+
+  update:
+    <<: *job
+    environment:
+      HOME: /tmp
+      # Polars' jemalloc hands freed memory back at once instead of keeping it between raw days:
+      # a long catch-up peaks at 1.32 GB instead of 1.52 GB
+      _RJEM_MALLOC_CONF: "dirty_decay_ms:0,muzzy_decay_ms:0"
+    command: python -m pipeline.update
+
+  caddy:
+    # caddy 2.11.9, index digest read with `docker buildx imagetools inspect` on 2026-12-20
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    # the release's own Caddyfile, so a rollback switches the config with the site
+    command: caddy run --config /srv/releases/${TAG}/Caddyfile --adapter caddyfile
+    environment:
+      TAG: ${TAG}
+    ports:
+      - 80:80
+      - 443:443
+    volumes:
+      - /srv/gleisatlas/releases:/srv/releases:ro
+      - caddy-data:/data # the certificates
+    mem_limit: 256m
+    restart: unless-stopped
+    logging:
+      driver: journald
+
+volumes:
+  caddy-data:

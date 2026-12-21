@@ -8,10 +8,10 @@ import threading
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from functools import lru_cache
+from functools import lru_cache, wraps
 from typing import Annotated, Any, Literal, NamedTuple
 from urllib.parse import quote
 
@@ -192,9 +192,9 @@ async def log_requests(request: Request, call_next):
         _last_end = time.monotonic()
         log.info("end %s %d %dms", rid, status, (time.perf_counter() - began) * 1000)
         # The first answered request starts the warm-up, which waits for a quiet moment before each
-        # page (`_quiet`). Only on the deploy (DATA_URL): there every wake-up is a fresh process
-        # with cold caches.
-        if warming is None and os.environ.get("DATA_URL"):
+        # page (`_quiet`). Only on a deploy (DATA_URL on Azure, WARM_UP=1 on the server): there
+        # every wake-up or restart is a fresh process with cold caches.
+        if warming is None and (os.environ.get("DATA_URL") or os.environ.get("WARM_UP") == "1"):
             warming = threading.Thread(target=warm_up, name="warm-up", daemon=True)
             warming.start()
 
@@ -1842,7 +1842,32 @@ def same_trains(
     return rows
 
 
+# Planner searches are Python-bound: more at once share the same throughput (about 0.9 a second)
+# and raise the memory peak (2.4 GB at 10), so the others wait their turn.
+MAX_SEARCHES = 2
+_searches = threading.BoundedSemaphore(MAX_SEARCHES)
+# A waiting search holds a worker thread, so a long queue would stall every other route.
+SEARCH_WAIT = 20.0  # seconds
+
+
+def capped[**P, R](route: Callable[P, R]) -> Callable[P, R]:
+    """Run the route with at most MAX_SEARCHES planner searches in flight; one that waits longer
+    than SEARCH_WAIT for its turn is a 503."""
+
+    @wraps(route)
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        if not _searches.acquire(timeout=SEARCH_WAIT):
+            raise HTTPException(status_code=503, detail="Too many planner searches at once")
+        try:
+            return route(*args, **kwargs)
+        finally:
+            _searches.release()
+
+    return run
+
+
 @app.get("/verbindungen", response_model=Verbindungen, operation_id="getVerbindungen")
+@capped
 def verbindungen(
     von: Annotated[str, Query(pattern=DIGITS)],
     nach: Annotated[str, Query(pattern=DIGITS)],
@@ -1953,6 +1978,7 @@ def verbindungen(
 
 
 @app.get("/umstiegszeit", response_model=Umstiegszeit, operation_id="getUmstiegszeit")
+@capped
 def umstiegszeit(
     bhf: Annotated[str, Query(pattern=DIGITS)],
     umstieg_min: Annotated[int, Query(ge=0, le=30)] = 5,

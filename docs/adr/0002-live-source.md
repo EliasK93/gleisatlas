@@ -1,6 +1,6 @@
 # ADR 0002: A live source for today
 
-Status: accepted (based on a spike: research and measurements); the hosting decision amended on 2026-11-03
+Status: accepted (based on a spike: research and measurements); the hosting decision amended on 2026-11-03 and again in December 2026
 
 ## Context
 
@@ -129,6 +129,7 @@ Hour table:
 
 - **Scope: an own collector for the ≈131 large stations** (option 1): `fchg` every 15 minutes plus the 24 `plan` slices a day, about 11 requests per minute, within the documented 60. All other stations keep coming from piebro's raw data, up to about 10 hours behind. The map shows two freshness levels and says so. Reason: it stays within the documented limit, which is not enforced today but may be.
 - **Hosting: an Azure Container Apps job on a schedule for the Azure deployment, a VPS with cron later** (amended; the first decision was the VPS only). The job runs the API's image every 15 minutes and keeps its files in the blob container the API reads: `heute.parquet`, `live_tage.parquet` and its state under `live/` (the blob variant above; [deployment.md](../deployment.md) §3 and §4). Reason (the product owner's decision, 2026-11-03): the Azure deployment is the only one for now and the move to a VPS is far off, so waiting for the VPS would leave the deployed Live-Lage without today and without the collector's days for a long time; the job's share of the free grant is accepted. Once the API moves to a VPS, the collector runs there by cron and writes into `data/`, at no extra cost. GitHub Actions is not chosen, for the reasons above.
+- **Hosting, amended again** (December 2026): the site moves to one own server ([server.md](../server.md)), the VPS case this record foresaw. The collector runs there as a systemd timer every 15 minutes, takes a lock shared with the nightly update and writes into `data/`, from the same image and with the key in the server's env file, at no extra cost. The Azure job stays until the Azure teardown, and both run on the same key for a while: about 22 requests a minute together, under the documented 60.
 - **Hour table: the day × hour histogram over all days**, about 115 to 120 MB, all four metrics, any past day cut at any hour. Reason: the reference days of any day can be cut at any hour, not only the last 12 weeks. The Azure deployment downloads it too, now that the API serves today and the collector's days wherever a live file exists ([deployment.md](../deployment.md) §4); on the VPS it sits on disk.
 - **The key:** the product owner registers the DB API Marketplace account. The key stays outside the repository: in a local environment file, on Azure as two secrets of the job (the deploy script hands them to `az` in a temporary parameters file), later in the VPS's environment file.
 

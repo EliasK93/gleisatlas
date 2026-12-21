@@ -27,7 +27,7 @@ export function DatasetLink() {
   );
 }
 
-const SECTIONS = ["controller", "hosting", "logs", "map", "storage", "rights"] as const;
+const SECTIONS = ["controller", "hosting", "logs", "map", "storage", "contact", "rights"] as const;
 
 /** The two legal links, shared by the sidebar and the footer. They keep the query string like the other shell links, without the planner's keys. */
 export function LegalLinks({ className }: { className?: string }) {

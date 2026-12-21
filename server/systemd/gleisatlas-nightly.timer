@@ -1,0 +1,9 @@
+[Unit]
+Description=Gleisatlas nightly data update at 03:30 Berlin time
+
+[Timer]
+OnCalendar=*-*-* 03:30 Europe/Berlin
+Persistent=false
+
+[Install]
+WantedBy=timers.target

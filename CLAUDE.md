@@ -44,7 +44,7 @@ Personal and machine-specific rules live in `CLAUDE.local.md` (gitignored).
 - `uv run python scripts/format.py` fixes formatting; the gate only checks it.
 - The git pre-commit hook runs the same checks (`scripts/gate.py --hook`, without staging or the clean-tree check). They run on the working tree, so a commit of selected paths is checked together with everything else on disk. The hook skips all checks when the tree is byte-identical to the last green gate run (any mode); `--ci` never skips. Never skip the hook (`--no-verify`). Hooks are not part of a clone: run `uv run python scripts/install_hooks.py` once after cloning.
 - Docs fast path: when everything changed since the last green gate run is a Markdown file (not `THIRD_PARTY_LICENSES.md`) or under `docs/images/`, manual and hook mode run only the secret scan, and manual mode the clean-tree check as well; `--ci` always runs everything.
-- CI (`.github/workflows/gate.yml`) runs the same gate on every push and pull request with `scripts/gate.py --ci`: no staging, the secret scan covers the whole history, and the clean-tree check stays. Actions are pinned to commit SHAs, gitleaks and Bicep to a checksum; updating a pin is a `Repo:` commit.
+- CI (`.github/workflows/gate.yml`) runs the same gate on every push and pull request with `scripts/gate.py --ci`: no staging, the secret scan covers the whole history, and the clean-tree check stays. Actions are pinned to commit SHAs, gitleaks and Bicep to a checksum, the QEMU and BuildKit images of the image job to a digest; updating a pin is a `Repo:` commit.
 - Every check is a gate line. A check people must remember to run doesn't exist.
 
 ### Commits and history
@@ -96,7 +96,8 @@ Historical reliability of German rail traffic: pattern analysis, connection comp
 ### Stack
 - Python 3.12+ with `uv`; Polars for data processing; FastAPI + Pydantic for the API.
 - React + TypeScript (strict) + Vite + Tailwind; TanStack Query; TS client generated from `backend/openapi.json`; Playwright for the end-to-end tests.
-- Azure: Static Web Apps (frontend), Container Apps (API), Blob Storage (aggregates), Bicep in `infra/`.
+- Hosting: moving to one Hetzner server with Docker, Caddy and systemd timers from `server/` ([docs/server.md](docs/server.md)); Azure serves the site until the switch-over.
+- Azure (live until the switch-over, then the reference until the teardown): Static Web Apps (frontend), Container Apps (API), Blob Storage (aggregates), Bicep in `infra/`.
 
 ### Layout
 - `core/`: pure logic (delay rules, train-category mapping, statistics). No framework or I/O imports, enforced by ruff's banned-api list; the builtin `open()` and Polars `.write_*` methods cannot be banned that way and are kept out by review.
@@ -104,6 +105,7 @@ Historical reliability of German rail traffic: pattern analysis, connection comp
 - `backend/`: FastAPI routes over the aggregates.
 - `frontend/`: the web app.
 - `docs/`: feature docs, design, roadmap, ADRs in `docs/adr/`.
+- `server/`: the own server's compose file, Caddyfile, job script, setup script and systemd units.
 - `infra/`: the Azure resources as Bicep.
 - `scripts/`: gate, formatter, hook installer, helper scripts.
 
@@ -119,4 +121,5 @@ Historical reliability of German rail traffic: pattern analysis, connection comp
 - Data and aggregates: see [docs/pipeline.md](docs/pipeline.md).
 - API: `uv run uvicorn backend.main:app --port 8317`; with a log file: the same command with the environment variable `LOG_FILE=logs/api.log` set. Web: `npm --prefix frontend run dev` (http://localhost:5317). The e2e suite starts its own servers on 5318 and 4317.
 - Deploy to Azure and tear it down (product owner only): `uv run python scripts/azure.py deploy` and `uv run python scripts/azure.py teardown`, described in [docs/deployment.md](docs/deployment.md) §4.
+- Deploy to the own server, roll back, fill its data (product owner only): `uv run python scripts/server.py deploy`, `rollback` and `data`, described in [docs/server.md](docs/server.md) §4. Planner load test: `uv run python scripts/load_test.py <API base URL>`.
 - After an API change: `uv run python scripts/export_openapi.py`, then `npm --prefix frontend run gen` (the gate fails on a stale `backend/openapi.json` or `schema.d.ts`).

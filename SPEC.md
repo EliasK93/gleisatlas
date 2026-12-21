@@ -163,8 +163,8 @@ Weather correlation · comparison with official DB statistics.
 | API contract | **OpenAPI-first**; the TS client is generated from the schema | Clean interface between backend and frontend. |
 | Design | Target in [docs/design.md](docs/design.md) and [docs/design/mockup.html](docs/design/mockup.html); theme tokens as CSS custom properties | One source for colours and spacing; dark mode without restyling. |
 | i18n | Message catalog from the start, German and English catalogs | UI language is switchable. |
-| Hosting (see [docs/deployment.md](docs/deployment.md)) | Frontend: Azure Static Web Apps (Free) · Backend: Azure Container Apps (Consumption, scale-to-zero) · Collector for today: a scheduled Container Apps job · Aggregates: Azure Blob Storage · infrastructure as code (Bicep) | Low fixed cost, scales to zero. |
-| Operating cost | Low fixed cost; **Azure budget** on the resource group with e-mail alerts at 50 % and 90 % actual and 100 % forecast (amount is a deploy parameter) | Costs stay visible, and Azure has no hard cap. |
+| Hosting (see [docs/server.md](docs/server.md)) | Target, from the switch-over (Azure serves the site until then): one Hetzner server: Docker (API image from CI, built for amd64 and arm64), Caddy (HTTPS, site and API under one origin), systemd timers for the collector, the nightly data update and a site check · Azure ([docs/deployment.md](docs/deployment.md)) stays as the reference until its teardown | One small machine at a fixed price that updates its own data. |
+| Operating cost | A fixed monthly price for the server, so no usage-based bill and no surprise costs; the amount is not kept in the repository. Monitoring by healthchecks.io alerts on a failed or missing job or a stale site | The cost is known in advance, and a dead server or a stopped job is noticed. |
 | Aggregate size | Target < 2 GB deployed; otherwise fall back to a watchlist (configurable station list) | Cost, cold-start time. |
 | Repo | Monorepo: `core/`, `pipeline/`, `backend/`, `frontend/`, `scripts/`, `docs/` (incl. `docs/adr/`) and `infra/` | Clear working areas. |
 | Conventions | Ruff + Pyright (Python), ESLint + TypeScript strict (frontend) | Hard, automatic guardrails. |
@@ -203,7 +203,7 @@ See [docs/roadmap.md](docs/roadmap.md).
 - [x] AC-14, Plan: the connection comparison is usable at 375 px width without horizontal scrolling. (`frontend/e2e/planner.spec.ts`, "results and an expanded row fit 375 px without sideways scroll" and "the band spans the row's full width, and the arrival time's line stays inside it"; `frontend/e2e/transfer.spec.ts`, "the transfer check fits 375 px without sideways scroll")
 - [x] AC-15, Discover: the filters of a page are in its URL, so a shared link reproduces the same view. (`frontend/e2e/rankings.spec.ts`, "the URL drives the request and the controls"; `frontend/e2e/period.spec.ts`, "picking von and bis writes them to the URL and the next request carries them"; `frontend/e2e/lage.spec.ts`, "land in the URL opens the state's card and survives a change of day; an unknown one shows Germany")
 - [x] AC-15, Plan: a search URL of the connection comparison can be shared and reproduces the same view. (`frontend/e2e/planner.spec.ts`, "a full URL sends exactly its parameters and fills every control", "a weekday link resolves to the next such date inside the feed", "an old date shows a note and a button for the next same weekday")
-- [ ] AC-16: A budget with alerts is set up on the Azure resource group and its alert e-mail tested; the first full month of operation stays within it.
+- [ ] AC-16: The server's fixed monthly price stays within the budget the product owner set, and the monitoring's alert e-mail is tested (a check stopped on purpose alerts). (`docs/server.md` §6)
 - [x] AC-17: CC BY 4.0 attribution is visible in UI and README. (`frontend/e2e/shell.spec.ts`, "the shell shows title, disclaimer and attribution"; the "Train data" row of the README's licences table)
 
 ---
