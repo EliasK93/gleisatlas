@@ -87,7 +87,8 @@ test("the privacy page names the hosting provider and the e-mail forwarding", as
   const main = page.getByRole("main");
   await expect(main).toContainText("Hetzner");
   await expect(main).toContainText("Falkenstein");
-  await expect(main).toContainText("INWX");
+  await expect(main).toContainText("Cloudflare Email Routing");
+  await expect(main).not.toContainText("INWX");
   await expect(main).not.toContainText("Azure");
 });
 
@@ -103,7 +104,7 @@ test.describe("English browser", () => {
     const main = page.getByRole("main");
     await expect(main).toContainText("OpenFreeMap");
     await expect(main).toContainText("Hetzner");
-    await expect(main).toContainText("INWX");
+    await expect(main).toContainText("Cloudflare Email Routing");
     await expect(main).not.toContainText("Azure");
     await expect(main).toContainText("Hyperknot");
     await expect(main).toContainText("Cloudflare");
