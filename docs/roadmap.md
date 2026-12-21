@@ -138,9 +138,8 @@ The site moves from Azure to one Hetzner server under `gleisatlas.de` that updat
 - [x] CI builds the API image for amd64 and arm64 (re-check: `.github/workflows/gate.yml`, job `image`; the arm64 build is a platform check in [server.md](server.md) §6)
 - [x] The privacy page names the host and the e-mail forwarding, and says the web server stores no IP (re-check: `frontend/e2e/legal.spec.ts`, "the privacy page names the hosting provider and the e-mail forwarding")
 - [x] `scripts/load_test.py` times 2, 5 and 10 planner searches at once (re-check: `uv run pytest -q tests/scripts/test_load_test.py`; the figures go into [server.md](server.md) §5)
-- [ ] The whole server in Docker on the PC (2 vCPU, 4 GB, 2 GB swap) passes the load test during a nightly-style run, the go or no-go for the 4 GB (re-check: the figures in [server.md](server.md) §5)
 - [ ] The server is set up, filled with data and deployed, and answers before DNS points at it (re-check: [server.md](server.md) §4 and §6)
-- [ ] DNS points at the server, the first nightly run passed, the load test is run and the monitoring is green for 24 hours (re-check: [server.md](server.md) §5 and §6)
+- [ ] DNS points at the server, the first nightly run passed, the load test by day and during a nightly run passes on the CAX11 (the go or no-go for its 4 GB) and the monitoring is green for 24 hours (re-check: [server.md](server.md) §5 and §6)
 - [ ] A rollback and back, and the recovery runbook on a second server (re-check: [server.md](server.md) §6)
 - [ ] Three successful nights on the server, then `uv run python scripts/azure.py teardown`, the Azure wildcard out of the CSP and `deployment.md` marked torn down (re-check: [server.md](server.md) §4 "The end of Azure")
 

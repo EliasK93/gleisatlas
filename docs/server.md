@@ -68,7 +68,7 @@ The Azure deployment ([deployment.md](deployment.md)) stays as the reference unt
 | `api` | the GHCR image at `TAG`, `127.0.0.1:8000` | 1800m, no swap | `POLARS_MAX_THREADS=2`, `WARM_UP=1`, `CORS_ORIGINS=https://gleisatlas.de`, data read-only, `restart: unless-stopped` |
 | `caddy` | `caddy:2.11.9` by digest, ports 80 and 443 | 256m | the release's Caddyfile, `releases/` read-only, a volume for the certificates |
 | `collector` | the same image, profile `jobs`, `python -m pipeline.live` | 1500m, no swap | gets `/srv/gleisatlas/env`, data read-write |
-| `update` | the same image, profile `jobs`, `python -m pipeline.update` | 1500m, no swap | no env file, data read-write |
+| `update` | the same image, profile `jobs`, `python -m pipeline.update` | 1500m, no swap | no env file, data read-write, `_RJEM_MALLOC_CONF=dirty_decay_ms:0,muzzy_decay_ms:0` so Polars' jemalloc hands freed memory back between raw days |
 
 - The jobs run only through `docker compose run --rm`, never through `up`.
 - The API's warm-up starts on the first request when `WARM_UP=1` is set (on Azure it starts with `DATA_URL`). The first request is the one `job.sh` and the deploy script send to `/datenstand`.
@@ -122,7 +122,7 @@ Of the 3.7 GB usable on the CAX11:
 | system, Docker, Caddy and logs | about 0.45 GB |
 | API with every page warm | 1.1 to 1.6 GB (limit 1.8 GB) |
 | collector | about 0.2 GB |
-| nightly update | at most 1.5 GB (limit 1.5 GB), with the API restarted before it and not yet warm |
+| nightly update | at most 1.5 GB (limit 1.5 GB), with the API restarted before it and not yet warm. Measured in a container with that limit: 1.26 GB for a nightly run, 1.02 GB for a month rebuild, 1.32 GB for a long catch-up |
 
 The rows do not all peak together: during the update the API is cold (a small share of its warm size) and the collector is skipped under the lock, so the largest sum is the system, a cold API and the update.
 
@@ -194,7 +194,7 @@ Keep `HC_SITE` empty until DNS points at the server (the site check calls `gleis
 
 ### First data fill
 
-Run it before the first deploy, or with the API stopped: it overwrites files in place, so a running API could read a half-written file.
+Run it before the first deploy, or with the API stopped: it overwrites files in place, so a running API could read a half-written file. A new server is always filled this way, never by a first `pipeline.update` on the server: building everything from scratch took 129 minutes and reached 1.52 GB, at the edge of the job's limit.
 
 ```sh
 # on the PC, from the repository root: sends data/ without raw/ (about 4 GB), after printing the file count and size
@@ -317,15 +317,14 @@ Then: remove the Azure wildcard from `frontend/public/staticwebapp.config.json`,
 
 ## 5 Milestones
 
-- [ ] Data update within 2 GB of memory, built on another branch ([pipeline.md](pipeline.md) §5 and §6). It also gives the image the `pipeline` dependency group in the `Dockerfile`, which the nightly job needs (`pipeline/raw.py` imports `huggingface_hub`). Re-check: the figures of the container runs with `--memory 1500m --memory-swap 1500m` in `docs/pipeline.md`; `docker run --rm <image> python -c 'import huggingface_hub'`; `uv run python scripts/gate.py`.
+- [ ] Data update within 1.5 GB of memory, built on another branch ([pipeline.md](pipeline.md) §5 and §6). It also gives the image the `pipeline` dependency group in the `Dockerfile`, which the nightly job needs (`pipeline/raw.py` imports `huggingface_hub`). Re-check: the figures of the container runs with `--memory 1500m --memory-swap 1500m` in `docs/pipeline.md`; `docker run --rm <image> python -c 'import huggingface_hub'`; `uv run python scripts/gate.py`.
 - [ ] A failed GTFS quality check keeps the previous plan tables, built after the data update milestone in `pipeline/gtfs.py` (`update_gtfs` writes them only when both shares pass, or when none exist yet). Re-check: the changed test that replaces `test_a_share_below_its_threshold_exits_non_zero_after_everything_is_written`, and a run where the check fails and the previous tables are still there.
-- [ ] The whole server in Docker on the PC with 2 vCPU, 4 GB and a 2 GB swap file (the go or no-go for the CAX11): a nightly-style run while the load test sends 2, 5 and 10 searches. Passes when no container is stopped for memory, swap use stays below 300 MB and the medians are within the thresholds below. Re-check: the figures in the table below.
 - [x] The planner's search cap and the warm-up without `DATA_URL`. Re-check: `uv run pytest -q tests/api/test_planner_cap.py tests/api/test_warmup.py`, in particular `test_at_most_two_planner_searches_run_at_once_and_the_others_wait` and `test_warm_up_1_starts_the_warm_up_without_a_data_url`.
 - [x] The server's files, the deploy script and the load test script. Re-check: `uv run pytest -q tests/scripts/test_server.py tests/scripts/test_load_test.py`; `uv run python scripts/server.py --help`. The shell and unit files were checked in containers (`bash -n`, `systemd-analyze verify`, `caddy validate`, a stubbed `docker`), not on a server.
 - [x] CI builds the image for amd64 and arm64 in one manifest. Re-check: `.github/workflows/gate.yml`, job `image`; the arm64 half is a platform check in §6.
 - [x] The privacy page names the host and the e-mail forwarding and says the web server stores no IP. Re-check: `npm --prefix frontend run test:e2e -- legal`, test "the privacy page names the hosting provider and the e-mail forwarding".
 - [ ] The server is set up, filled with data and deployed, and the site answers by `--resolve` before DNS. Re-check: the commands in §4 and the checks in §6.
-- [ ] DNS points at the server, the first nightly run passed and the load test is run (the table below). Re-check: `/api/datenstand` names yesterday after the nightly run; the table is filled in.
+- [ ] DNS points at the server, the first nightly run passed, and the load test passes on the CAX11, the go or no-go for its 4 GB: once by day and once during a nightly run started by hand, no container is stopped for memory, swap use stays below 300 MB and the medians stay within the scale rules below; otherwise the scale rules apply. Re-check: `/api/datenstand` names yesterday after the nightly run; the table below is filled in.
 - [ ] Three successful nights on the server, then the Azure teardown ("The end of Azure" in §4). Re-check: `az group exists --name gleisatlas` answers `false`.
 
 ### Load test
@@ -387,7 +386,7 @@ Scale rules:
 - **One uvicorn process.** The planner is Python-bound in it, so more vCPUs alone do not speed it up. A second worker is part of the scale rules (§5).
 - **The planner search cap is per process** (`MAX_SEARCHES` in `backend/main.py`), like the other caches ([patterns.md](patterns.md) §8). It becomes per worker with a second process.
 - **After a failed update the GTFS step may run twice.** When `pipeline.update` fails only at its GTFS check (as after a timetable change), `job.sh` runs `pipeline.gtfs` alone with the same result. It costs a minute or two and is harmless. Telling the cases apart would need a separate exit code from `pipeline.update`.
-- **A visitor's request during the nightly run starts the warm-up.** The API is restarted before the update and meant to warm up only after it, but the first request of any visitor or crawler starts the warm-up at once, next to the update. The container limits still cap both, and the go or no-go test sends a request during a nightly-style run.
+- **A visitor's request during the nightly run starts the warm-up.** The API is restarted before the update and meant to warm up only after it, but the first request of any visitor or crawler starts the warm-up at once, next to the update. The container limits still cap both, and the load test during a nightly run sends searches next to the update (§5).
 - **The 05:30 reboot can cut a nightly run.** On a day with a pending reboot from unattended-upgrades, a run longer than about 2 hours (lock wait included) is cut. A run that long is looked at anyway (the scale rules in §5).
 - **Docker's apt repository is not in unattended-upgrades.** Docker Engine and containerd security fixes need the monthly `sudo apt update && sudo apt upgrade` of §4, "Updates".
 - **Redeploying a commit that is already on the server keeps its folder** and only runs `docker compose up -d`, so a running job or Caddy never loses its release folder. A changed `frontend/.env.production.local` at the same commit therefore needs a new commit to go live.
