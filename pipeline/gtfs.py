@@ -392,12 +392,12 @@ def matched_share(plan: Plan, replay: Path) -> Match | None:
 def update_gtfs(
     data_dir: Path, fetch: Callable[[Path], dict[str, Path]], now: datetime
 ) -> list[str]:
-    """Download the feeds with `fetch` (given `data/gtfs`, returns name to zip file), write the
-    plan tables for the Berlin date of `now` on and the group table, and print the summary with
-    both shares. Returns
-    the `GTFS check FAILED` lines for a share below its threshold, for the caller to print and
-    exit on after the rest of the update. A failed download, or a feed that cannot be read,
-    prints and leaves the tables of the last run as they are."""
+    """Download the feeds with `fetch` (given `data/gtfs`, returns name to zip file), print the
+    summary with both shares, and write the plan tables for the Berlin date of `now` on and the
+    group table. Returns the `GTFS check FAILED` lines for a share below its threshold, for the
+    caller to print and exit on after the rest of the update. A failed check, a failed download
+    or a feed that cannot be read prints and leaves the tables of the last run as they are; a
+    failed check still writes them when there are none yet."""
     try:
         feeds = fetch(data_dir / "gtfs")
     except Exception as error:  # also a cut-off download, which is not an OSError
@@ -412,9 +412,6 @@ def update_gtfs(
     except Exception as error:  # a feed that changed shape must not stop the rest of the update
         print(f"gtfs: skipped ({type(error).__name__}: {error}), the plan tables stay as they were")
         return []
-    write_atomic(plan.trips, data_dir / FAHRTEN)
-    write_atomic(plan.halte, data_dir / HALTE)
-    write_atomic(plan.gruppen, data_dir / GRUPPEN)
     line = plan.summary
     if match:
         line += (
@@ -422,14 +419,22 @@ def update_gtfs(
             f"{match.days} days"
         )
     print(line)
-    failed = [("mapped", plan.mapped, MAPPED_MIN)]
+    shares = [("mapped", plan.mapped, MAPPED_MIN)]
     if match:
-        failed.append(("matched", match.share, matched_min(match.day)))
-    return [
+        shares.append(("matched", match.share, matched_min(match.day)))
+    failed = [
         f"GTFS check FAILED: {name} share {share:.1f} below {minimum:.1f}"
-        for name, share, minimum in failed
+        for name, share, minimum in shares
         if share < minimum
     ]
+    tables = [data_dir / name for name in (FAHRTEN, HALTE, GRUPPEN)]
+    if failed and all(table.exists() for table in tables):
+        print("gtfs: check failed, the plan tables stay as they were")
+        return failed
+    write_atomic(plan.trips, tables[0])
+    write_atomic(plan.halte, tables[1])
+    write_atomic(plan.gruppen, tables[2])
+    return failed
 
 
 def blob_job(

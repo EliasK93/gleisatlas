@@ -8,6 +8,7 @@ import polars as pl
 import pytest
 
 from core.periods import full_coverage_start, large_stations
+from pipeline.gtfs import FAHRTEN, GRUPPEN, HALTE, update_gtfs
 from pipeline.raw import RawSource
 from pipeline.update import AGGREGATE_ORDER, day_complete, key_ranges, main, update, write_parts
 from tests.conftest import complete
@@ -1312,7 +1313,7 @@ def test_a_feed_that_cannot_be_read_skips_the_step_and_the_update_goes_on(tmp_pa
     assert not (data_dir / "plan_fahrten.parquet").exists()
 
 
-def test_a_share_below_its_threshold_exits_non_zero_after_everything_is_written(
+def test_a_share_below_its_threshold_exits_non_zero_and_keeps_the_previous_plan_tables(
     tmp_path, coords, capsys, monkeypatch
 ):
     data_dir, sep, raw = partial_day_setup(tmp_path, coords)
@@ -1324,7 +1325,15 @@ def test_a_share_below_its_threshold_exits_non_zero_after_everything_is_written(
     out = capsys.readouterr().out
     assert out.rstrip().splitlines()[-1].startswith("GTFS check FAILED: mapped share")
     assert (data_dir / "heute_rest.parquet").exists()
-    assert (data_dir / "plan_fahrten.parquet").exists()
+    tables = [data_dir / name for name in (FAHRTEN, HALTE, GRUPPEN)]
+    assert all(table.exists() for table in tables)  # none existed yet, so they are written
+    previous = pl.DataFrame({"previous": [1]})
+    for table in tables:
+        previous.write_parquet(table)
+    failed = update_gtfs(data_dir, fake_gtfs, now)
+    assert failed[0].startswith("GTFS check FAILED: mapped share")
+    assert "gtfs: check failed, the plan tables stay as they were" in capsys.readouterr().out
+    assert all(pl.read_parquet(table).equals(previous) for table in tables)
 
 
 def test_shares_above_their_thresholds_do_not_exit(tmp_path, coords, capsys):
