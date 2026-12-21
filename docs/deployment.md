@@ -106,7 +106,7 @@ Parameters: `budgetEmail`, `budgetStartDate` and `budgetAmount` (all required), 
 | `REPLAY_PATH` | API | default `data/replay.parquet`; the planner's replay table, fetched on the first planner request and checked again at most once a minute |
 | `HEUTE_REST_PATH` | API, local only | default `data/heute_rest.parquet`; written by `pipeline.update` from the raw data, never downloaded |
 | `VITE_API_URL` | frontend build | the `apiUrl` output, set by the deploy script |
-| `VITE_IMPRESSUM_NAME`, `…_STREET`, `…_CITY`, `…_EMAIL` | frontend build | the provider's details; while one is empty, `/impressum` reads "Angaben folgen." |
+| `VITE_IMPRESSUM_NAME`, `…_STREET`, `…_CITY`, `…_EMAIL` | frontend build | the provider's details; while the name, street or city is empty, `/impressum` reads "Angaben folgen." in place of the address, and the e-mail shows whenever it is set |
 
 **Data flow**
 
@@ -165,7 +165,7 @@ uv run python scripts/azure.py deploy
 12. Fetch the Static Web App's deployment token and upload `frontend/dist` with the pinned SWA CLI; the token goes through the environment, not the command line, and is never printed.
 13. Print the site URL and the API URL.
 
-The frontend build reads `frontend/.env.production.local` (gitignored, like every `.env*` file except the tracked `frontend/.env.development`) for the Impressum: the keys `VITE_IMPRESSUM_NAME`, `VITE_IMPRESSUM_STREET`, `VITE_IMPRESSUM_CITY` and `VITE_IMPRESSUM_EMAIL` are the provider's full name, street and house number, postcode and city, and a contact e-mail address, exactly as they should appear on `/impressum`. The script never writes this file; `VITE_API_URL` comes from its own environment, which wins over the file. Leave the Impressum keys out and the page reads "Angaben folgen." instead. Save the file as UTF-8 without a BOM, which Vite needs.
+The frontend build reads `frontend/.env.production.local` (gitignored, like every `.env*` file except the tracked `frontend/.env.development`) for the Impressum: the keys `VITE_IMPRESSUM_NAME`, `VITE_IMPRESSUM_STREET`, `VITE_IMPRESSUM_CITY` and `VITE_IMPRESSUM_EMAIL` are the provider's full name, street and house number, postcode and city, and a contact e-mail address, exactly as they should appear on `/impressum`. The script never writes this file; `VITE_API_URL` comes from its own environment, which wins over the file. Leave the address keys out and the page reads "Angaben folgen." in place of the address. Save the file as UTF-8 without a BOM, which Vite needs.
 
 Running `deploy` again repeats every step and is safe: the same commit gives the same image tag, and the budget keeps its start date. So a change to `infra/main.bicep`, the API, the collector or the web app goes live by committing, pushing, waiting for the CI job `image` and running `deploy` again; new data alone needs only `data`. A fresh deploy after a teardown starts from the uploaded complete days: the job writes today within its first few executions (a first run of the day catches up over about an hour, [day-history.md](day-history.md) §8) and the collector days from the next night on.
 
