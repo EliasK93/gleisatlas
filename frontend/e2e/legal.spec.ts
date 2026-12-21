@@ -24,29 +24,41 @@ test(
   },
 );
 
-test("the footer has no legal links, the sidebar has all three in one line", async ({ page }) => {
+// The sidebar holds the legal links; on a phone it is hidden and the Mehr page holds them.
+async function openLegalLinks(page: Page, isMobile: boolean, more = "Mehr") {
+  if (isMobile) await page.getByRole("link", { name: more }).click();
+  return page.getByTestId("legal-links");
+}
+
+test("the footer has no legal links, the sidebar or Mehr has all three in one line", async ({
+  page,
+  isMobile,
+}) => {
   await page.goto("/muster/heatmap");
   await expect(page.getByRole("contentinfo").getByRole("link")).toHaveText([
     "piebro/deutsche-bahn-data",
     "CC BY 4.0",
   ]);
-  const links = page.getByTestId("legal-links").getByRole("link");
+  const links = (await openLegalLinks(page, isMobile)).getByRole("link");
   await expect(links).toHaveText(["Quellcode", "Datenschutz", "Impressum"]);
   await expect(links.nth(2)).toHaveAttribute("href", "/impressum");
   const tops = await links.evaluateAll((all) => all.map((a) => a.getBoundingClientRect().top));
   expect(new Set(tops).size).toBe(1);
 });
 
-test("the sidebar links to the source code, which carries the licences", async ({ page }) => {
+test("the legal links include the source code, which carries the licences", async ({
+  page,
+  isMobile,
+}) => {
   await page.goto("/muster/heatmap");
   await expect(
-    page.getByTestId("legal-links").getByRole("link", { name: "Quellcode" }),
+    (await openLegalLinks(page, isMobile)).getByRole("link", { name: "Quellcode" }),
   ).toHaveAttribute("href", "https://github.com/EliasK93/gleisatlas");
 });
 
-test("the legal links keep the filters in the query string", async ({ page }) => {
+test("the legal links keep the filters in the query string", async ({ page, isMobile }) => {
   await page.goto("/muster/heatmap?g=fern");
-  const legal = page.getByTestId("legal-links");
+  const legal = await openLegalLinks(page, isMobile);
   await expect(legal.getByRole("link", { name: "Impressum" })).toHaveAttribute(
     "href",
     "/impressum?g=fern",
@@ -103,11 +115,12 @@ test("the privacy page names the hosting provider and the e-mail forwarding", as
 test.describe("English browser", () => {
   test.use({ locale: "en-US" });
 
-  test("both pages read in English", async ({ page }) => {
+  test("both pages read in English", async ({ page, isMobile }) => {
     await page.goto("/impressum");
     await expect(h1(page)).toHaveText("Legal notice");
     await expect(page.getByRole("main")).toContainText(IMPRESSUM.name);
-    await page.getByTestId("legal-links").getByRole("link", { name: "Privacy" }).click();
+    const legal = await openLegalLinks(page, isMobile, "More");
+    await legal.getByRole("link", { name: "Privacy" }).click();
     await expect(h1(page)).toHaveText("Privacy");
     const main = page.getByRole("main");
     await expect(main).toContainText("OpenFreeMap");
