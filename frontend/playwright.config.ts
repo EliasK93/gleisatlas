@@ -57,10 +57,11 @@ export default defineConfig({
         "npm run build -- --mode e2e --outDir dist-e2e && npx vite preview --outDir dist-e2e",
       url: PREVIEW,
       timeout: 180_000,
-      // A production build without provider details (no .env file for this mode), like the
-      // deployed site before the Impressum is filled in; a reused server could serve a stale build.
+      // A production build with the Impressum e-mail but no address (no .env file for this mode),
+      // like the deployed site before the address is filled in; a reused server could serve a
+      // stale build.
       reuseExistingServer: false,
-      env: { VITE_API_URL: "/api" },
+      env: { VITE_API_URL: "/api", VITE_IMPRESSUM_EMAIL: "kontakt@example.org" },
     },
   ],
 });

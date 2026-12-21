@@ -58,33 +58,32 @@ function LegalPage({ title, children }: { title: string; children: ReactNode }) 
   );
 }
 
-/** The provider's details from the build environment; until all four are set, a placeholder line. */
+/** The provider's details from the build environment; until the address is set, a placeholder
+ * line in its place. The e-mail shows whenever it is set. */
 export function ImpressumPage() {
   const { VITE_IMPRESSUM_NAME, VITE_IMPRESSUM_STREET, VITE_IMPRESSUM_CITY, VITE_IMPRESSUM_EMAIL } =
     import.meta.env;
-  const complete =
-    VITE_IMPRESSUM_NAME && VITE_IMPRESSUM_STREET && VITE_IMPRESSUM_CITY && VITE_IMPRESSUM_EMAIL;
   return (
     <LegalPage title={t("legal.impressum")}>
       <p>{t("legal.impressum.lead")}</p>
-      {complete ? (
-        <>
-          <address className="not-italic">
-            {VITE_IMPRESSUM_NAME}
-            <br />
-            {VITE_IMPRESSUM_STREET}
-            <br />
-            {VITE_IMPRESSUM_CITY}
-          </address>
-          <p>
-            {t("legal.impressum.email")}:{" "}
-            <a href={`mailto:${VITE_IMPRESSUM_EMAIL}`} className="underline">
-              {VITE_IMPRESSUM_EMAIL}
-            </a>
-          </p>
-        </>
+      {VITE_IMPRESSUM_NAME && VITE_IMPRESSUM_STREET && VITE_IMPRESSUM_CITY ? (
+        <address className="not-italic">
+          {VITE_IMPRESSUM_NAME}
+          <br />
+          {VITE_IMPRESSUM_STREET}
+          <br />
+          {VITE_IMPRESSUM_CITY}
+        </address>
       ) : (
         <p>{t("legal.impressum.pending")}</p>
+      )}
+      {VITE_IMPRESSUM_EMAIL && (
+        <p>
+          {t("legal.impressum.email")}:{" "}
+          <a href={`mailto:${VITE_IMPRESSUM_EMAIL}`} className="underline">
+            {VITE_IMPRESSUM_EMAIL}
+          </a>
+        </p>
       )}
     </LegalPage>
   );
