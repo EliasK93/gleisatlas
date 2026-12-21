@@ -7,7 +7,9 @@ monthly release does (see the SQL in his `create_monthly_data_release.py`, MIT):
 response into dicts, `merge` turns them into rows. The live collector (`pipeline.live`) uses the
 same two steps."""
 
+import sys
 import xml.etree.ElementTree as ET
+import zlib
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -26,6 +28,10 @@ FCHG_COLUMNS = (
     *("f_ar", "f_ar_ct", "f_ar_clt", "f_ar_cs", "f_dp", "f_dp_ct", "f_dp_clt", "f_dp_cs", "f_l"),
 )
 Stops = dict[str, tuple[str | None, ...]]  # stop id -> the other columns of PLAN/FCHG_COLUMNS
+# shortcut: `stop_rows` folds a raw day in this many parts of the stop ids, each reading and
+# parsing every file again, so a day of about 1.6 M stops peaks at about 1.2 GB (2.9 GB in one
+# fold); a day with more stations or files needs more parts.
+FOLD_PARTS = 2
 
 
 class RawSource(NamedTuple):
@@ -94,25 +100,41 @@ def frame(rows: Stops, columns: tuple[str, ...]) -> pl.DataFrame:
     )
 
 
-def parse(api: str, eva: str, text: str, plan: Stops, fchg: Stops) -> None:
+def _shared(values: tuple[str | None, ...]) -> tuple[str | None, ...]:
+    """The values as interned strings: types, numbers, lines and times repeat across the stops,
+    so a raw day's dicts hold each once (about half their size)."""
+    return tuple(v if v is None else sys.intern(v) for v in values)
+
+
+def parse(
+    api: str, eva: str, text: str, plan: Stops, fchg: Stops, part: tuple[int, int] = (0, 1)
+) -> None:
     """Fold one response of station `eva` into the dicts, responses in time order: a `plan` stop
-    replaces the earlier one of its id, a `fchg` stop only when it carries a change."""
+    replaces the earlier one of its id, a `fchg` stop only when it carries a change. `part`
+    (k, n) keeps only the stop ids whose CRC-32 is k modulo n (the same split in every process)."""
+    k, n = part
     for s in ET.fromstring(text).findall("s"):
         sid, tl, ar, dp = s.get("id"), s.find("tl"), s.find("ar"), s.find("dp")
-        if sid is None:
+        if sid is None or zlib.crc32(sid.encode()) % n != k:
             continue
         kind = (tl.get("c"), tl.get("n")) if tl is not None else (None, None)
         if api == PLAN:
-            plan[sid] = (eva, *kind, _event(ar)[0], _event(dp)[0], _line(ar, dp))
+            plan[sid] = _shared((eva, *kind, _event(ar)[0], _event(dp)[0], _line(ar, dp)))
         elif _has_change(s):
-            fchg[sid] = (eva, *kind, *_event(ar), *_event(dp), _line(ar, dp))
+            fchg[sid] = _shared((eva, *kind, *_event(ar), *_event(dp), _line(ar, dp)))
 
 
 def stop_rows(files: list[Path]) -> pl.DataFrame:
     """One row per stop id in the monthly source schema (unused columns NULL), from the raw files in
     time order. The latest `plan` snapshot gives the timetable; the latest `fchg` snapshot that
     carries a change gives the changes, and its fields replace the plan's as a whole. Times are the
-    local naive ones of the source. The table is not cleaned."""
+    local naive ones of the source. The table is not cleaned.
+    A raw day folds about 1.5 M stops of each kind, so the stop ids are folded in FOLD_PARTS parts
+    one after the other: each stop id folds on its own."""
+    return pl.concat([_fold(files, (k, FOLD_PARTS)) for k in range(FOLD_PARTS)])
+
+
+def _fold(files: list[Path], part: tuple[int, int]) -> pl.DataFrame:
     plan: Stops = {}
     fchg: Stops = {}
     for path in files:
@@ -128,18 +150,31 @@ def stop_rows(files: list[Path]) -> pl.DataFrame:
             .collect()
         )
         for url, api, text in responses.iter_rows():
-            parse(api, _eva(url, api), text, plan, fchg)
-    return merge(plan, fchg)
+            parse(api, _eva(url, api), text, plan, fchg, part)
+    # each dict freed once it is a table, and the tables keep their repeating values as
+    # categories, so the join stays small
+    small = pl.exclude("id").cast(pl.Categorical)
+    planned = frame(plan, PLAN_COLUMNS).with_columns(small)
+    plan.clear()
+    changed = frame(fchg, FCHG_COLUMNS).with_columns(small)
+    fchg.clear()
+    return _merged(planned, changed)
 
 
 def merge(plan: Stops, fchg: Stops) -> pl.DataFrame:
     """The stop rows of `stop_rows` from the folded dicts."""
-    merged = frame(plan, PLAN_COLUMNS).join(
-        frame(fchg, FCHG_COLUMNS), on="id", how="full", coalesce=True
-    )
+    return _merged(frame(plan, PLAN_COLUMNS), frame(fchg, FCHG_COLUMNS))
+
+
+def _merged(plan: pl.DataFrame, fchg: pl.DataFrame) -> pl.DataFrame:
+    """`merge` of the two tables, as strings or categories."""
+    merged = plan.join(fchg, on="id", how="full", coalesce=True)
+
+    def text(*cols: str) -> pl.Expr:
+        return pl.coalesce(*cols).cast(pl.String)
 
     def moment(*cols: str) -> pl.Expr:
-        return pl.coalesce(*cols).str.to_datetime("%y%m%d%H%M", strict=False)
+        return text(*cols).str.to_datetime("%y%m%d%H%M", strict=False)
 
     def cancelled(prefix: str) -> pl.Expr:  # a plan-only stop has neither status nor time
         return pl.coalesce(
@@ -148,10 +183,10 @@ def merge(plan: Stops, fchg: Stops) -> pl.DataFrame:
 
     out = merged.select(
         "id",
-        eva=pl.coalesce("eva", "f_eva"),
-        train_type=pl.coalesce("p_type", "f_type"),
-        train_number=pl.coalesce("p_number", "f_number"),
-        line_number=pl.coalesce("p_l", "f_l"),
+        eva=text("eva", "f_eva"),
+        train_type=text("p_type", "f_type"),
+        train_number=text("p_number", "f_number"),
+        line_number=text("p_l", "f_l"),
         arrival_planned_time=moment("p_ar", "f_ar"),
         departure_planned_time=moment("p_dp", "f_dp"),
         arrival_change_time=moment("f_ar_ct", "p_ar", "f_ar"),
@@ -228,7 +263,9 @@ def download(month: str, local_dir: str = "data/raw") -> str:
     shortcut: no pinned dataset `revision`, so a month re-uploaded upstream and the months processed
     before can come from different upstream states without notice; record the dataset commit in
     `meta` and reprocess the months whose commit differs when upstream corrections matter."""
-    from huggingface_hub import hf_hub_download  # see remote_source: not in the API image
+    from huggingface_hub import (
+        hf_hub_download,
+    )  # see remote_source: lazy, the collector stays light
 
     return hf_hub_download(
         REPO,
@@ -242,8 +279,8 @@ def remote_source() -> RawSource:
     # shortcut: no retry on network errors, a failure stops the update and running it again is the
     # remedy (days that are done are skipped); add retries if failures become common. No pinned
     # dataset `revision` either, as in `download`.
-    # Imported here: the live collector imports this module in the API image, which has no
-    # huggingface-hub (the `pipeline` dependency group).
+    # Imported here: the live collector and the API import this module, and only the update needs
+    # huggingface-hub (the `pipeline` dependency group), so they start without loading it.
     from huggingface_hub import HfApi, hf_hub_download
     from huggingface_hub.errors import EntryNotFoundError
 

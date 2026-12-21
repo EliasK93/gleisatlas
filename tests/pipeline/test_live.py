@@ -415,7 +415,7 @@ def test_missing_credentials_exit_naming_both(monkeypatch):
 
 
 def test_the_collector_imports_without_the_download_library():
-    """The API image leaves the `pipeline` dependency group (huggingface-hub) out."""
+    """The collector and the API do not need huggingface-hub, so they import without it."""
     code = "import sys; sys.modules['huggingface_hub'] = None; import pipeline.live"
     root = Path(__file__).resolve().parents[2]
     done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True)

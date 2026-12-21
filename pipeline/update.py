@@ -1,11 +1,12 @@
 """The one pipeline command: process every remote month not yet done, then the complete raw days
 after the last month and the current day so far, then combine."""
 
+import os
 import re
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
@@ -16,15 +17,18 @@ from core.delay import PLAUSIBLE_MAX, PLAUSIBLE_MIN
 from core.lines import (
     is_train_number,
     line_ids,
+    line_name_expr,
     line_table,
     networks,
     no_live_data,
     top_ends,
 )
 from core.periods import full_coverage_start, large_stations, local_midnight_utc, local_time
-from core.sections import line_axis, orient_axis
+from core.sections import line_axis, orient_axis, trip_key_expr
 from pipeline.aggregate import (
     aggregate,
+    check_schema,
+    clean,
     coverage_report,
     day_gaps,
     day_hours,
@@ -106,6 +110,55 @@ SAME_RUN = timedelta(seconds=60)
 # A run with fewer `fchg` requests than this share of the largest run died partway: the stations it
 # never asked would count their late stops as on time. Failed requests are rare, so 90 % is safe.
 FULL_RUN = 0.9
+# The large steps work in key ranges of about this many input rows (`key_ranges`), and the trip
+# files in chunks of this many days, so the update stays under 1.5 GB on two threads
+# (docs/pipeline.md §5). A range never splits one key, so the largest key is the floor.
+# shortcut: the tables `process` concatenates from its parts and sorts whole (the largest, a
+# month's `aggregate` of 4.3 M rows, peaks at about 1.0 GB) and the eager tables of `combine` grow
+# with the stations and months; write them in ranges too if a step nears the limit again.
+PART_ROWS = 1_000_000
+CHUNK_DAYS = 2
+
+
+def key_ranges(lf: pl.LazyFrame, key: pl.Expr, nulls_last: bool = False) -> list[pl.Expr]:
+    """Filters that split `lf` by `key` into ranges of about PART_ROWS rows, in the order `sort`
+    puts the keys (nulls first, or last with `nulls_last`). At least one, so an empty `lf` gives
+    one empty range."""
+    counts = lf.group_by(k=key).agg(pl.len().cast(pl.Int64)).sort("k").collect(engine="streaming")
+    bounds = (
+        counts.drop_nulls("k")
+        .group_by((pl.col("len").cum_sum() - pl.col("len")) // PART_ROWS, maintain_order=True)
+        .agg(lo=pl.col("k").first(), hi=pl.col("k").last())
+    )
+    ranges = [key.is_between(pl.lit(lo), pl.lit(hi)) for lo, hi in bounds.select("lo", "hi").rows()]
+    if counts["k"].has_nulls():
+        ranges.insert(len(ranges) if nulls_last else 0, key.is_null())
+    return ranges or [pl.lit(True)]
+
+
+def _sink(lf: pl.LazyFrame, path: Path, row_group_size: int | None = None) -> None:
+    """Stream `lf` into a temporary sibling, then rename, like `write_atomic`."""
+    tmp = path.with_name(f"{path.name}.tmp")
+    lf.sink_parquet(tmp, row_group_size=row_group_size)
+    os.replace(tmp, path)
+
+
+def write_parts(
+    path: Path, frames: Iterable[pl.LazyFrame], row_group_size: int | None = None
+) -> None:
+    """Write `frames` one after the other into `path`: each is computed alone and written to a
+    folder beside `path`, then they are streamed into `path` in their order (`_sink`). So only one
+    frame is in memory at a time; frames of consecutive key ranges, each sorted, give a sorted
+    file."""
+    folder = path.with_name(f"{path.name}.parts")
+    shutil.rmtree(folder, ignore_errors=True)  # a crash
+    folder.mkdir()
+    parts: list[Path] = []
+    for frame in frames:
+        parts.append(folder / f"{len(parts)}.parquet")
+        frame.sink_parquet(parts[-1])
+    _sink(pl.scan_parquet(parts), path, row_group_size)
+    shutil.rmtree(folder)
 
 
 def _complete(month_dir: Path) -> bool:
@@ -121,32 +174,66 @@ def _day_done(day_dir: Path) -> bool:
 
 def process(src: Path, month: str, out: Path) -> str:
     """Write the month's tables to `out` via a temporary sibling, renamed only when all are
-    written, so a crash never leaves a half-complete month. Returns the cleaning summary."""
+    written, so a crash never leaves a half-complete month. Returns the cleaning summary.
+    The source is cleaned in station ranges into parts (a part cleans like the whole, see `Parts`),
+    the cleaned rows are split again by trip, and each table is built part by part and written
+    before the next one."""
     lf = pl.scan_parquet(src)
-    dups, bad = dropped(lf)
+    check_schema(lf)
     tmp = out.with_name(f"{out.name}.tmp")
     shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
-    nets = month_networks(lf)
-    tables = {
-        "aggregate": aggregate(lf),
-        "lines": lines(lf),
-        "ends": ends(lf),
-        "networks": nets,
-        "stations": stations(lf),
-        "meta": meta(lf, month),
-        "days": days(lf),
-        "day_gaps": day_gaps(lf, month),
-        "day_hours": day_hours(lf),
-        "sections": sections(lf),
-        "routes": routes(lf),
-        "runs": runs(lf),
-        "line_hours": line_hours(lf, nets),
-        "line_trips": line_trips(lf, nets),
-        "stops": stop_counts(lf),
+    work = tmp / "parts"
+    work.mkdir(parents=True)
+
+    def split(rows: Callable[[pl.Expr], pl.LazyFrame], ranges: list[pl.Expr], name: str):
+        paths = [work / f"{name}-{i}.parquet" for i in range(len(ranges))]
+        for path, part in zip(paths, ranges, strict=True):
+            rows(part).sink_parquet(path)
+        return [pl.scan_parquet(p) for p in paths]
+
+    station_ranges = key_ranges(lf, pl.col("eva"))
+    dups, bad = map(sum, zip(*(dropped(lf.filter(r)) for r in station_ranges), strict=True))
+    by_station = split(lambda r: clean(lf.filter(r)), station_ranges, "station")
+    cleaned = pl.concat(by_station)
+    # By a prefix of the trip key: its ranges never split a trip, sort like the key, and count in
+    # a tenth of the memory (about 100,000 values a month instead of 1.2 M trips).
+    by_trip = split(cleaned.filter, key_ranges(cleaned, trip_key_expr().str.head(9)), "trip")
+    nets = month_networks(by_station)
+    tables: dict[str, Callable[[], pl.DataFrame]] = {
+        "aggregate": lambda: aggregate(by_station),
+        "lines": lambda: lines(by_station),
+        "ends": lambda: ends(by_station),
+        "networks": lambda: nets,
+        "stations": lambda: stations(by_station),
+        "meta": lambda: meta(by_station, month),
+        "days": lambda: days(by_station),
+        "day_gaps": lambda: day_gaps(by_station, month),
+        "sections": lambda: sections(by_trip),
+        "routes": lambda: routes(by_trip),
+        "line_trips": lambda: line_trips(by_trip, nets),
+        "stops": lambda: stop_counts(by_station),
     }
-    for name, df in tables.items():
-        df.write_parquet(tmp / f"{name}.parquet")
+    for name, table in tables.items():
+        table().write_parquet(tmp / f"{name}.parquet")
+    write_parts(tmp / "runs.parquet", (runs(p).lazy() for p in by_trip))
+    # Two tables too large to concatenate from the station parts and sort (and a line's hours
+    # would sit in many parts): written in ranges of their first key instead.
+    planned = pl.col("arrival_planned_time").dt.date()
+    write_parts(
+        tmp / "day_hours.parquet",
+        (
+            day_hours(cleaned.filter(r)).lazy()
+            for r in key_ranges(cleaned, planned, nulls_last=True)
+        ),
+    )
+    write_parts(
+        tmp / "line_hours.parquet",
+        (
+            line_hours(cleaned.filter(r), nets).lazy()
+            for r in key_ranges(cleaned, line_name_expr(), nulls_last=True)
+        ),
+    )
+    shutil.rmtree(work)
     shutil.rmtree(out, ignore_errors=True)  # an incomplete earlier attempt
     tmp.rename(out)
     return f"dropped {dups} duplicates and {bad} implausible rows"
@@ -313,13 +400,17 @@ def update_rest(data_dir: Path, raw: RawSource, now: datetime, large: list[str])
     print(f"{day} so far: {rest['n'].sum()} stops before {cut:02d}:00 from raw, stand {stand}")
 
 
-def _read(dirs: list[Path], name: str) -> pl.DataFrame:
+def _scan(dirs: list[Path], name: str) -> pl.LazyFrame:
     """One table over all months, with `month` from the folder name where the table has none."""
-    frames = [pl.read_parquet(d / f"{name}.parquet") for d in dirs]
+    frames = [pl.scan_parquet(d / f"{name}.parquet") for d in dirs]
     return pl.concat(
-        df if "month" in df.columns else df.with_columns(month=pl.lit(d.name))
-        for d, df in zip(dirs, frames, strict=True)
+        lf if "month" in lf.collect_schema() else lf.with_columns(month=pl.lit(d.name))
+        for d, lf in zip(dirs, frames, strict=True)
     )
+
+
+def _read(dirs: list[Path], name: str) -> pl.DataFrame:
+    return _scan(dirs, name).collect()
 
 
 def write_large(data_dir: Path) -> list[str]:
@@ -331,7 +422,7 @@ def write_large(data_dir: Path) -> list[str]:
     start = full_coverage_start(dict(zip(monate["month"], monate["stations"], strict=True)))
     days = pl.scan_parquet(data_dir / "days.parquet")
     evas = large_stations(days, start).collect()["eva"].to_list() if start else []
-    pl.DataFrame({"eva": evas}, schema={"eva": pl.String}).write_parquet(data_dir / "large.parquet")
+    write_atomic(pl.DataFrame({"eva": evas}, schema={"eva": pl.String}), data_dir / "large.parquet")
     return evas
 
 
@@ -343,40 +434,53 @@ def combine(data_dir: Path, replay: bool = False) -> None:
     the run time starts to matter."""
     dirs = sorted(d for d in (data_dir / "months").glob("????-??") if _complete(d))
     raw_dirs = _raw_dirs(data_dir)
-    aggregates = [d / "aggregate.parquet" for d in dirs]
-    pl.scan_parquet(aggregates).sort(*AGGREGATE_ORDER, nulls_last=True).sink_parquet(
-        data_dir / "aggregate.parquet"
+    # A month file can hold stops of the next month (a trip across midnight), so the whole is
+    # sorted, in ranges of the month (a month's table is sorted whole, as in `process`).
+    aggregates = pl.scan_parquet([d / "aggregate.parquet" for d in dirs])
+    write_parts(
+        data_dir / "aggregate.parquet",
+        (
+            aggregates.filter(r).sort(*AGGREGATE_ORDER, nulls_last=True)
+            for r in key_ranges(aggregates, pl.col("month"), nulls_last=True)
+        ),
     )
 
-    # An edge day can sit in two month files, or in the last month and the first raw day: sum it
-    # per key.
-    (
-        pl.scan_parquet([d / "days.parquet" for d in [*dirs, *raw_dirs]])
-        .group_by(DAYS_ORDER)
-        .agg(pl.col("n").sum())
-        .select("day", "gruppe", "eva", "bucket", "n")
-        .sort(DAYS_ORDER, nulls_last=True)
-        .sink_parquet(data_dir / "days.parquet", row_group_size=DAYS_ROW_GROUP)
-    )
+    def per_day(name: str, order: tuple[str, ...], *columns: str, large: list[str] | None = None):
+        # An edge day can sit in two month files, or in the last month and the first raw day: sum
+        # it per key. In day ranges, so one range's rows are in memory at a time.
+        rows = pl.scan_parquet([d / f"{name}.parquet" for d in [*dirs, *raw_dirs]])
+        if large is not None:
+            rows = rows.filter(pl.col("eva").is_in(large))
+        write_parts(
+            data_dir / f"{name}.parquet",
+            (
+                rows.filter(r)
+                .group_by(order)
+                .agg(pl.col("n").sum())
+                .select(*columns, "n")
+                .sort(order, nulls_last=True)
+                for r in key_ranges(rows, pl.col("day"), nulls_last=True)
+            ),
+            DAYS_ROW_GROUP,
+        )
+
+    per_day("days", DAYS_ORDER, "day", "gruppe", "eva", "bucket")
     # The hour table covers only the large stations (the day map's today needs no others); month
     # and day folders keep theirs whole. They are found in the two files just written.
-    _read(dirs, "meta").sort("month").write_parquet(data_dir / "monate.parquet")
-    _read(dirs, "stops").group_by("eva", "gruppe", "month").agg(pl.col("n").sum()).sort(
-        "eva", "month", "gruppe"
-    ).write_parquet(data_dir / "halte.parquet")
-    large = write_large(data_dir)
-    (
-        pl.scan_parquet([d / "day_hours.parquet" for d in [*dirs, *raw_dirs]])
-        .filter(pl.col("eva").is_in(large))
-        .group_by(DAY_HOURS_ORDER)
+    write_atomic(_read(dirs, "meta").sort("month"), data_dir / "monate.parquet")
+    write_atomic(
+        _read(dirs, "stops")
+        .group_by("eva", "gruppe", "month")
         .agg(pl.col("n").sum())
-        .select("day", "hour", "gruppe", "eva", "bucket", "n")
-        .sort(DAY_HOURS_ORDER, nulls_last=True)
-        .sink_parquet(data_dir / "day_hours.parquet", row_group_size=DAYS_ROW_GROUP)
+        .sort("eva", "month", "gruppe"),
+        data_dir / "halte.parquet",
     )
-    pl.concat(pl.read_parquet(d / "day_gaps.parquet") for d in [*dirs, *raw_dirs]).sort(
-        "day"
-    ).write_parquet(data_dir / "tage.parquet")
+    large = write_large(data_dir)
+    per_day("day_hours", DAY_HOURS_ORDER, "day", "hour", "gruppe", "eva", "bucket", large=large)
+    write_atomic(
+        pl.concat(pl.read_parquet(d / "day_gaps.parquet") for d in [*dirs, *raw_dirs]).sort("day"),
+        data_dir / "tage.parquet",
+    )
 
     per_month = _read(dirs, "stations")
     names = (
@@ -385,48 +489,51 @@ def combine(data_dir: Path, replay: bool = False) -> None:
         .agg(name=pl.col("name").drop_nulls().last(), n=pl.col("n").sum())
     )
     st = with_coords(names.sort("eva"), pl.read_parquet(data_dir / "coords.parquet"))
-    st.write_parquet(data_dir / "stations.parquet")
+    write_atomic(st, data_dir / "stations.parquet")
     print(coverage_report(st))
 
     month_nets = _read(dirs, "networks")
     nets = networks(
         month_nets.select("name", group=pl.concat_str("month", pl.lit("|"), "net"), eva="eva")
     )
-    by_name = _read(dirs, "lines")
-    stops = by_name.group_by("name", "eva", "train_type").agg(pl.col("n").sum())
+    by_name = _scan(dirs, "lines")
+    stops = by_name.group_by("name", "eva", "train_type").agg(pl.col("n").sum()).collect()
     all_ends = _read(dirs, "ends").group_by("name", "eva", "dest").agg(pl.col("n").sum())
     keys = ["linie", "eva", "gruppe", "month", "bucket"]
     line_of = line_ids(nets).select("name", "eva", "linie")
-    cells = (
-        by_name.join(line_of, on=["name", "eva"])
-        .group_by(keys)
-        .agg(pl.col("n").sum())
-        .sort(keys, nulls_last=True)
+    cells = by_name.join(line_of.lazy(), on=["name", "eva"])
+    write_parts(
+        data_dir / "lines.parquet",
+        (
+            cells.filter(r).group_by(keys).agg(pl.col("n").sum()).sort(keys, nulls_last=True)
+            for r in key_ranges(cells, pl.col("linie"), nulls_last=True)
+        ),
     )
-    cells.write_parquet(data_dir / "lines.parquet")
     n, bucket = pl.col("n"), pl.col("bucket")
-    counts = cells.group_by("linie").agg(
-        n=n.sum(),
-        zero=n.filter(bucket == 0).sum(),
-        cancelled=n.filter(bucket.is_null()).sum(),
+    counts = (
+        pl.scan_parquet(data_dir / "lines.parquet")
+        .group_by("linie")
+        .agg(
+            n=n.sum(),
+            zero=n.filter(bucket == 0).sum(),
+            cancelled=n.filter(bucket.is_null()).sum(),
+        )
+        .collect()
     )
     flags = counts.select(
         "linie", ohne_echtzeit=no_live_data(pl.col("n"), pl.col("zero"), pl.col("cancelled"))
     )
-    (
+    write_atomic(
         line_table(nets, stops, all_ends)
         .join(flags, on="linie", how="left")
         .with_columns(zug=is_train_number(pl.col("name")))
-        .select("linie", "name", "label", "typ", "zug", "ohne_echtzeit")
-        .write_parquet(data_dir / "linien.parquet")
+        .select("linie", "name", "label", "typ", "zug", "ohne_echtzeit"),
+        data_dir / "linien.parquet",
     )
     write_line_sections(data_dir, dirs, line_of, top_ends(all_ends, line_of))
     write_line_profiles(data_dir, dirs, line_of)
     write_trips(data_dir, [*dirs, *raw_dirs], line_of)
     if replay:
-        # shortcut: the 120-day window is collected whole and copied by the dedupe, join and sort,
-        # about 15 GB at the peak (measured 14.5 GB for 56 M rows); revisit before building it in a
-        # container, by writing per month with a streaming sink or deriving fahrten from it.
         write_trips(data_dir, [*dirs, *raw_dirs], line_of, "replay", REPLAY_DAYS, REPLAY_ORDER)
 
 
@@ -435,24 +542,38 @@ def write_line_profiles(data_dir: Path, dirs: list[Path], line_of: pl.DataFrame)
     `takt.parquet` (the trips per line, group and month), only for the lines of `linien.parquet`
     and sorted by line and month. A month table holds the month's network `net`, its lowest EVA:
     that is an EVA of the network, so `line_of` (name, eva, linie) maps it to the line."""
-    known = pl.read_parquet(data_dir / "linien.parquet").select("linie")
+    known = pl.scan_parquet(data_dir / "linien.parquet").select("linie")
 
-    def of_line(name: str, keys: list[str], total: str) -> pl.DataFrame:
-        return (
-            _read(dirs, name)
-            .join(line_of, left_on=["name", "net"], right_on=["name", "eva"])
+    def of_line(name: str, keys: list[str], total: str, *columns: str) -> Iterable[pl.LazyFrame]:
+        rows = (
+            _scan(dirs, name)
+            .join(line_of.lazy(), left_on=["name", "net"], right_on=["name", "eva"])
             .join(known, on="linie", how="semi")
+        )
+        return (  # in line ranges, so one range's rows are in memory at a time
+            rows.filter(r)
             .group_by(keys)
             .agg(pl.col(total).sum())
             .sort(keys, nulls_last=True)
+            .select(columns)
+            for r in key_ranges(rows, pl.col("linie"), nulls_last=True)
         )
 
-    of_line("line_hours", ["linie", "month", "gruppe", "weekday", "hour", "bucket"], "n").select(
-        "linie", "gruppe", "weekday", "hour", "month", "bucket", "n"
-    ).write_parquet(data_dir / "linien_stunden.parquet")
-    of_line("line_trips", ["linie", "month", "gruppe"], "trips").select(
-        "linie", "gruppe", "month", "trips"
-    ).write_parquet(data_dir / "takt.parquet")
+    write_parts(
+        data_dir / "linien_stunden.parquet",
+        of_line(
+            "line_hours",
+            ["linie", "month", "gruppe", "weekday", "hour", "bucket"],
+            "n",
+            *("linie", "gruppe", "weekday", "hour", "month", "bucket", "n"),
+        ),
+    )
+    write_parts(
+        data_dir / "takt.parquet",
+        of_line(
+            "line_trips", ["linie", "month", "gruppe"], "trips", "linie", "gruppe", "month", "trips"
+        ),
+    )
 
 
 def write_trips(
@@ -468,14 +589,40 @@ def write_trips(
     `folders` are the month folders, then the raw day folders; only those that reach into the
     window are read, and of a stop in two places the first copy stays. A trip finds its line by
     line name and the station of its first stop, like the sections. `line_of` is (name, eva,
-    linie)."""
+    linie).
+    Built in two passes, so only a part is in memory at a time: the days in chunks of CHUNK_DAYS
+    (a trip has one `day`, so the dedupe and its line are exact per chunk), each chunk sorted by
+    the first key of `order`; then ranges of that key read from the chunks and sorted whole."""
     last = pl.read_parquet(data_dir / "tage.parquet").select(pl.col("day").max()).item()
     first = last - timedelta(days=window_days - 1)
     reached = [f / "runs.parquet" for f in folders if f.name[:7] >= f"{first:%Y-%m}"]
     known = pl.read_parquet(data_dir / "linien.parquet").select("linie")
+    path = data_dir / f"{name}.parquet"
+    chunks = path.with_name(f"{path.name}.chunks")
+    shutil.rmtree(chunks, ignore_errors=True)  # a crash
+    chunks.mkdir()
+    for start in range(0, window_days, CHUNK_DAYS):
+        end = min(first + timedelta(days=start + CHUNK_DAYS - 1), last)
+        _trip_rows(reached, first + timedelta(days=start), end, line_of, known).sort(
+            order[0]
+        ).write_parquet(chunks / f"{start}.parquet", row_group_size=FAHRTEN_ROW_GROUP)
+    rows = pl.scan_parquet(chunks / "*.parquet")
+    key = pl.col(order[0])
+    write_parts(
+        path, (rows.filter(r).sort(*order) for r in key_ranges(rows, key)), FAHRTEN_ROW_GROUP
+    )
+    shutil.rmtree(chunks)
+    height = pl.scan_parquet(path).select(pl.len()).collect().item()
+    print(f"{path.name}: {height} rows, {path.stat().st_size / 1e6:.1f} MB")
+
+
+def _trip_rows(
+    files: list[Path], first: date, last: date, line_of: pl.DataFrame, known: pl.DataFrame
+) -> pl.DataFrame:
+    """The rows of `write_trips` for the trips of the days `first` to `last`, unsorted."""
     # The window is read first (the day filter is pushed into the scan), the rest runs on it: a
     # lazy plan over an empty window panics in Polars 2.0.0.
-    window = pl.scan_parquet(reached).filter(pl.col("day").is_between(first, last)).collect()
+    window = pl.scan_parquet(files).filter(pl.col("day").is_between(first, last)).collect()
     window = window.unique(["trip", "num"], keep="first", maintain_order=True).with_columns(
         zug=pl.coalesce("zug", "name")  # a stop without a train type or number has no "{type} {nr}"
     )
@@ -487,7 +634,7 @@ def write_trips(
         .select("trip", "linie")
     )
     out = window.drop("name").join(lines, on="trip")
-    del window  # one full-size frame less during the sort
+    del window  # one full-size frame less during the select
 
     def minutes(time: str, since: pl.Expr) -> pl.Expr:
         return (pl.col(time) - since).dt.total_minutes().cast(pl.Int16)
@@ -499,7 +646,7 @@ def write_trips(
     # Minutes instead of datetimes: a quarter of the size. Times count from the trip day's midnight
     # (past 1440 for a night trip); a delay is null without a change time (on time).
     midnight = pl.col("day").cast(pl.Datetime("us"))
-    out = out.select(
+    return out.select(
         "linie",
         "day",
         "trip",
@@ -512,10 +659,7 @@ def write_trips(
         delay("departure_change_time", "departure_planned_time").alias("ab_delay"),
         "arrival_is_canceled",
         "departure_is_canceled",
-    ).sort(*order)
-    path = data_dir / f"{name}.parquet"
-    out.write_parquet(path, row_group_size=FAHRTEN_ROW_GROUP)
-    print(f"{path.name}: {out.height} rows, {path.stat().st_size / 1e6:.1f} MB")
+    )
 
 
 def write_line_sections(
@@ -534,18 +678,18 @@ def write_line_sections(
             known, on="linie", how="semi"
         )
 
-    (
+    write_atomic(
         of_line(_read(dirs, "sections"), "from_eva")
         .select("linie", "from_eva", "to_eva", "month", "n", "minutes")
-        .sort("linie", "month", "from_eva", "to_eva")
-        .write_parquet(data_dir / "abschnitte.parquet")
+        .sort("linie", "month", "from_eva", "to_eva"),
+        data_dir / "abschnitte.parquet",
     )
     patterns = of_line(
         _read(dirs, "routes").with_columns(first=pl.col("pattern").list.first()), "first"
     )
     newest = patterns.filter(pl.col("month") == pl.col("month").max().over("linie"))
     names = pl.read_parquet(data_dir / "stations.parquet").select("eva", "name")
-    orient_axis(line_axis(newest), names, line_ends).write_parquet(data_dir / "linienweg.parquet")
+    write_atomic(orient_axis(line_axis(newest), names, line_ends), data_dir / "linienweg.parquet")
 
 
 def update(

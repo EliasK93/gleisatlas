@@ -9,7 +9,7 @@ import pytest
 
 from core.periods import full_coverage_start, large_stations
 from pipeline.raw import RawSource
-from pipeline.update import day_complete, main, update
+from pipeline.update import AGGREGATE_ORDER, day_complete, key_ranges, main, update, write_parts
 from tests.conftest import complete
 from tests.pipeline.test_gtfs import FV, RV, zipped
 from tests.pipeline.test_raw import Response, at, fchg_stop, plan_stop, write_raw, xml
@@ -127,6 +127,29 @@ def test_cleaning_counts_are_printed(data_dir, tmp_path, capsys):
     update(data_dir, lambda: ["2026-09"], lambda _: path)
     out = capsys.readouterr().out
     assert "2026-09: processed, dropped 1 duplicates and 0 implausible rows" in out
+
+
+def test_the_aggregate_is_sorted_when_a_month_file_holds_a_row_of_the_next_month(
+    data_dir, tmp_path
+):
+    # a stop just after midnight at month end: its `time` is in October, the file is September's
+    sep = tmp_path / "sep.parquet"
+    src(SEP).with_columns(
+        time=pl.when(pl.col("eva") == "2").then(pl.lit(dt(2026, 10, 1, 0, 20))).otherwise("time")
+    ).write_parquet(sep)
+    oct_ = tmp_path / "oct.parquet"
+    src(OCT).write_parquet(oct_)
+    paths = {"2026-09": sep, "2026-10": oct_}
+    update(data_dir, lambda: list(paths), lambda month: paths[month])
+    months = pl.concat(
+        pl.read_parquet(data_dir / "months" / m / "aggregate.parquet") for m in paths
+    )
+    assert (
+        "2026-10" in pl.read_parquet(data_dir / "months" / "2026-09" / "aggregate.parquet")["month"]
+    )
+    assert pl.read_parquet(data_dir / "aggregate.parquet").equals(
+        months.sort(*AGGREGATE_ORDER, nulls_last=True)
+    )
 
 
 def test_combine_stations_newest_name_and_summed_n(data_dir, fetch, capsys):
@@ -1309,3 +1332,72 @@ def test_shares_above_their_thresholds_do_not_exit(tmp_path, coords, capsys):
     now = dt(2026, 10, 2, 10, 0, tzinfo=UTC)
     update(data_dir, lambda: ["2026-09"], lambda _: sep, raw.source(), lambda: now, fake_gtfs)
     assert "FAILED" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("nulls_last", [False, True])
+def test_sorted_key_ranges_written_as_parts_give_the_whole_table_sorted(
+    tmp_path, monkeypatch, nulls_last
+):
+    monkeypatch.setattr("pipeline.update.PART_ROWS", 2)
+    df = pl.DataFrame(
+        {"k": ["b", None, "a", "c", "b", "a", None, "d"], "v": [3, 1, None, 2, 1, 5, 4, 0]}
+    )
+    order = ["k", "v"]
+    ranges = key_ranges(df.lazy(), pl.col("k"), nulls_last)
+    assert len(ranges) == 4  # nulls; a; b; c and d
+    frames = [df.lazy().filter(r).sort(order, nulls_last=nulls_last) for r in ranges]
+    frames.insert(2, df.lazy().filter(pl.lit(False)))  # a range without rows
+    write_parts(tmp_path / "t.parquet", frames)
+    whole = df.sort(order, nulls_last=nulls_last)
+    assert pl.read_parquet(tmp_path / "t.parquet").equals(whole)
+    assert [p.name for p in tmp_path.iterdir()] == ["t.parquet"]
+
+
+def test_an_empty_table_is_one_range_and_keeps_its_schema(tmp_path):
+    empty = pl.LazyFrame(schema={"k": pl.Date, "v": pl.Int16})
+    ranges = key_ranges(empty, pl.col("k"))
+    assert len(ranges) == 1
+    write_parts(tmp_path / "t.parquet", (empty.filter(r) for r in ranges))
+    assert pl.read_parquet(tmp_path / "t.parquet").schema == empty.collect_schema()
+
+
+def test_the_update_in_one_key_per_part_writes_the_same_files_as_in_one_part(
+    tmp_path, coords, monkeypatch
+):
+    # every month, combined and planner file, built once whole and once in one key per range
+    # and one day per chunk
+    ids = ["i1-2609070800-1", "i1-2609070800-2", "a-2609070800-1", "a-2609070800-2"]
+    ids += ["a-2609080800-1", "b-2609070800-1", "b-2609080800-1", "b-2609070800-2"]
+    sep = src(SEP).with_columns(
+        id=pl.Series(ids), departure_planned_time=pl.col("arrival_planned_time")
+    )
+    twice = sep.head(1)  # a duplicate
+    late = sep.slice(1, 1).with_columns(  # an implausible delay, dropped
+        arrival_change_time=pl.col("arrival_planned_time") + pl.duration(days=2)
+    )
+    paths = {"2026-08": tmp_path / "aug.parquet", "2026-09": tmp_path / "sep.parquet"}
+    daily_trips([date(2026, 8, d) for d in range(1, 32)], "RE7").write_parquet(paths["2026-08"])
+    pl.concat(
+        [
+            daily_trips([date(2026, 9, d) for d in range(1, 31)]).with_columns(
+                departure_planned_time=pl.col("arrival_planned_time")
+            ),
+            sep,
+            twice,
+            late,
+        ]
+    ).write_parquet(paths["2026-09"])
+    whole, parts = tmp_path / "whole", tmp_path / "parts"
+    for d in (whole, parts):
+        d.mkdir()
+        coords.write_parquet(d / "coords.parquet")
+    with_planner(whole, paths)
+    monkeypatch.setattr("pipeline.update.PART_ROWS", 1)
+    monkeypatch.setattr("pipeline.update.CHUNK_DAYS", 1)
+    with_planner(parts, paths)
+    files = sorted(p.relative_to(whole) for p in whole.rglob("*.parquet"))
+    assert files == sorted(p.relative_to(parts) for p in parts.rglob("*.parquet"))
+    assert len(files) > 40
+    for f in files:
+        a, b = pl.read_parquet(whole / f), pl.read_parquet(parts / f)
+        assert a.schema == b.schema and a.equals(b), f
