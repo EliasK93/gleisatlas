@@ -137,7 +137,7 @@ Prerequisites, each by the operator (an account or a payment, so not scripted):
 3. The server, with the settings in §2, the Cloud Firewall `gleisatlas` attached, the SSH key added and backups off. **Cost:** billed hourly from creation until the server is deleted in the Hetzner Console. Powering it off does not stop the bill.
 4. The domain `gleisatlas.de` registered at INWX, with its nameservers moved to Cloudflare (Free plan), which is the DNS host. **Cost:** INWX's yearly fee, until the domain is cancelled; Cloudflare's Free plan costs nothing. Cloudflare Email Routing forwards mail to the contact address of the Impressum, and the forwarding is tested. The MX, SPF and DKIM records Email Routing creates stay as they are. Cloudflare's data processing addendum covers the forwarding (Cloudflare, Inc. as processor, the privacy page's Kontakt section).
 5. The healthchecks.io account with the three checks of the Monitoring table.
-6. The Impressum values in `frontend/.env.production.local` or the environment: `deploy` requires `VITE_IMPRESSUM_EMAIL`; until `VITE_IMPRESSUM_NAME`, `_STREET` and `_CITY` are set, the page reads "Angaben folgen." in place of the address.
+6. The Impressum values in `frontend/.env.production.local` or the environment: `deploy` requires `VITE_IMPRESSUM_EMAIL`; until `VITE_IMPRESSUM_NAME`, `_STREET` and `_CITY` are set, the page shows only its Kontakt (the e-mail) and Datenschutz sections.
 7. Two entries in `~/.ssh/config` on the PC keep the address out of every command. `<IPv4>` is the server's address.
 
 ```
